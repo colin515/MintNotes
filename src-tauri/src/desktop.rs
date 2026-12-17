@@ -249,6 +249,8 @@ pub fn queue_popup(app: &tauri::AppHandle, reminders: Vec<Reminder>, duration: u
 }
 
 fn show_popup(app: &tauri::AppHandle) -> Result<()> {
+    const WIDTH: f64 = 422.;
+    const HEIGHT: f64 = 218.;
     if app.get_webview_window("reminder-popup").is_some() {
         return Ok(());
     }
@@ -258,7 +260,7 @@ fn show_popup(app: &tauri::AppHandle) -> Result<()> {
         WebviewUrl::App("index.html?window=reminder".into()),
     )
     .title("MintNotes · Reminder")
-    .inner_size(422., 218.)
+    .inner_size(WIDTH, HEIGHT)
     .decorations(false)
     .resizable(false)
     .always_on_top(true)
@@ -268,10 +270,13 @@ fn show_popup(app: &tauri::AppHandle) -> Result<()> {
     .build()?;
     if let Some(monitor) = popup.primary_monitor()? {
         let area = monitor.work_area();
-        let size = popup.outer_size()?;
+        // Until GTK maps the window, its reported size can still be 1×1.
+        let inset = (20. * monitor.scale_factor()).round() as u32;
+        let width = (WIDTH * monitor.scale_factor()).ceil() as u32;
+        let height = (HEIGHT * monitor.scale_factor()).ceil() as u32;
         popup.set_position(PhysicalPosition::new(
-            area.position.x + (area.size.width.saturating_sub(size.width + 20)) as i32,
-            area.position.y + (area.size.height.saturating_sub(size.height + 20)) as i32,
+            area.position.x + area.size.width.saturating_sub(width + inset) as i32,
+            area.position.y + area.size.height.saturating_sub(height + inset) as i32,
         ))?;
     }
     popup.show()?;
