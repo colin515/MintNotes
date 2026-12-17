@@ -229,6 +229,83 @@ fn upgrade_populated_v1_and_restore_old_json() {
 }
 
 #[test]
+fn preserves_v1_data_and_makes_one_restorable_backup() -> Result<()> {
+    use rusqlite::params;
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("mintnotes.db");
+    let dir = tmp.path().join("backups");
+    let old = Connection::open(&path)?;
+    old.execute_batch(include_str!("001.sql"))?;
+    let (general, coding, round, stamp) = (uuid(), uuid(), uuid(), now());
+    old.execute(
+        "UPDATE app_settings SET value = json_quote('light') WHERE key = 'theme'",
+        [],
+    )?;
+    old.execute(
+        r#"INSERT INTO tasks(id,section,title,description_md,status,status_changed_at,sort_order,created_at,updated_at,recur_rule_json,next_due)
+           VALUES(?1,'general','Weekly notes','**Café**','open',?2,1,?2,?2,'{"freq":"daily"}','2026-05-01')"#,
+        params![general, stamp],
+    )?;
+    old.execute(
+        "INSERT INTO tasks(id,section,title,status,status_changed_at,sort_order,created_at,updated_at,repo)
+         VALUES(?1,'coding','Review changes','in_pr_review',?2,2,?2,?2,'owner/repo')",
+        params![coding, stamp],
+    )?;
+    old.execute(
+        "INSERT INTO subtasks(id,task_id,title,sort_order,created_at,updated_at)
+         VALUES(?1,?2,'Check notes',1,?3,?3)",
+        params![uuid(), general, stamp],
+    )?;
+    old.execute(
+        "INSERT INTO review_rounds VALUES(?1,?2,1,'Alex','Review summary',?3)",
+        params![round, coding, stamp],
+    )?;
+    old.execute(
+        "INSERT INTO review_comments(id,round_id,task_id,title,body,dedupe_hash,created_at,updated_at)
+         VALUES(?1,?2,?3,'Tests','Add a regression test','abc',?4,?4)",
+        params![uuid(), round, coding, stamp],
+    )?;
+    let before = db::load(&old)?;
+    drop(old);
+    for _ in 0..2 {
+        let upgraded = db::open(&path)?;
+        assert_eq!(db::load(&upgraded)?, before);
+        let files = backup::list(&dir)?;
+        assert_eq!(files.len(), 1);
+        let name = files[0]["name"].as_str().unwrap();
+        assert!(name.starts_with("mintnotes-pre-upgrade-v1-"));
+        let copy: Data = serde_json::from_slice(&std::fs::read(dir.join(name))?)?;
+        copy.validate()?;
+        assert_eq!(copy, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_upgrade_backup_leaves_v1_database_intact() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("mintnotes.db");
+    let old = Connection::open(&path)?;
+    old.execute_batch(include_str!("001.sql"))?;
+    old.execute(
+        "INSERT INTO tasks(id,section,title,status,status_changed_at,sort_order,created_at,updated_at)
+         VALUES(?1,'general','Keep me','open',?2,1,?2,?2)",
+        rusqlite::params![uuid(),now()],
+    )?;
+    let before = db::load(&old)?;
+    drop(old);
+    std::fs::write(tmp.path().join("backups"), b"blocking file")?;
+    assert!(db::open(&path).is_err());
+    let db = Connection::open(&path)?;
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
+        1
+    );
+    assert_eq!(db::load(&db)?, before);
+    Ok(())
+}
+
+#[test]
 fn folded_search_filters_and_typos() {
     let (_tmp, mut s) = setup();
     let id = add(&mut s, "general", "important");

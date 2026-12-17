@@ -6,7 +6,16 @@ use std::{fs, path::Path};
 
 pub fn write(path: &Path, d: &Data) -> Result<()> {
     let temp = path.with_extension(format!("{}.tmp", uuid()));
-    fs::write(&temp, serde_json::to_vec_pretty(d)?)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = std::io::BufWriter::new(options.open(&temp)?);
+    serde_json::to_writer_pretty(&mut file, d)?;
+    file.into_inner()?.sync_all()?;
     fs::rename(temp, path)?;
     Ok(())
 }

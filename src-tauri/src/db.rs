@@ -1,6 +1,6 @@
 use crate::models::*;
 pub use crate::search::search;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::{params, Connection, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
@@ -8,15 +8,32 @@ use std::{
     path::Path,
 };
 
+const SCHEMA_VERSION: i32 = 4;
+
 pub fn open(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(path)?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
-    let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    // Take the write lock before checking the version so concurrent launches
+    // cannot both try to upgrade the same database.
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     anyhow::ensure!(
-        version <= 4,
+        version <= SCHEMA_VERSION,
         "Database created by a newer MintNotes version"
     );
-    let tx = db.transaction()?;
+    if version > 0 && version < SCHEMA_VERSION {
+        // Use the normal restore format, independent of daily backup rotation.
+        let before = load(&tx)?;
+        before.validate()?;
+        let dir = path.with_file_name("backups");
+        std::fs::create_dir_all(&dir)?;
+        let name = format!(
+            "mintnotes-pre-upgrade-v{version}-{}.json",
+            chrono::Utc::now().format("%Y%m%d-%H%M%S-%f")
+        );
+        crate::backup::write(&dir.join(name), &before)
+            .context("Cannot save pre-upgrade backup, database unchanged")?;
+    }
     if version == 0 {
         tx.execute_batch(include_str!("001.sql"))?;
     }
@@ -31,7 +48,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     let data = load(&tx)?;
     data.validate()?;
-    if version < 4 {
+    if version < SCHEMA_VERSION {
         rebuild_search_index(&tx, &data)?;
     }
     tx.commit()?;

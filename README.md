@@ -6,6 +6,8 @@ MintNotes is a local task and PR review organizer for Linux Mint Cinnamon. It st
 
 Download the `.deb` from the [latest release](https://github.com/colin515/MintNotes/releases/latest). Double-click it in Files and select **Install Package**, or run `sudo apt install ./<file>.deb` in the download folder, substituting the actual filename.
 
+**Updating an existing installation** — Close MintNotes and install the newer `.deb` over the existing `mint-notes` package. No uninstall or manual data transfer is needed. Reopen MintNotes as the same Linux user. It keeps your database and backups in `~/.local/share/mintnotes/` (or `$XDG_DATA_HOME/mintnotes/`). Before upgrading the database schema, MintNotes saves a `mintnotes-pre-upgrade-*.json` copy under **Settings → Data & Backups**. If the backup fails, migration stops with the existing database intact.
+
 For a public repository, install the latest release in one command with curl and Python 3.
 
 ```sh
