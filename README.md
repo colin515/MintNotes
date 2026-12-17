@@ -2,6 +2,24 @@
 
 MintNotes is a local task and PR review organizer for Linux Mint Cinnamon. It stores your notes, recurring tasks, linked steps, subtasks, and pasted reviews in SQLite. The app runs offline. Review parsing, code highlighting, Markdown rendering, and full-text search all run on your machine.
 
+## Install on Linux Mint 22.x (amd64)
+
+Download the `.deb` from the [latest release](https://github.com/colin515/MintNotes/releases/latest). Double-click it in Files and select **Install Package**, or run `sudo apt install ./<file>.deb` in the download folder, substituting the actual filename.
+
+For a public repository, install the latest release in one command with curl and Python 3.
+
+```sh
+curl -fL "$(curl -fsSL https://api.github.com/repos/colin515/MintNotes/releases/latest | python3 -c 'import json,sys; print(next(a["browser_download_url"] for a in json.load(sys.stdin)["assets"] if a["name"].endswith("_amd64.deb")))')" -o MintNotes.deb && sudo apt install ./MintNotes.deb
+```
+
+For a private repository, sign in with `gh auth login` first.
+
+```sh
+gh release download -R colin515/MintNotes -p '*_amd64.deb' -O MintNotes.deb --clobber && sudo apt install ./MintNotes.deb
+```
+
+Pushing a `v*` tag publishes a release. **Actions → Linux Mint installer → Run workflow** builds a downloadable artifact without publishing. Unzip the artifact before installing.
+
 ## Build on Linux Mint or Ubuntu
 
 Use a recent Linux Mint or Ubuntu release with WebKitGTK 4.1, [Node.js LTS](https://nodejs.org/) (Node 24 recommended), npm, and stable Rust installed through [Rustup](https://rustup.rs/). Install the native build dependencies first.
