@@ -1,6 +1,7 @@
 mod backup;
 mod commands;
 mod db;
+mod jira;
 mod models;
 mod reminders;
 mod search;

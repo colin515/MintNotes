@@ -1377,3 +1377,37 @@ input:disabled {
 .toast {
   white-space: pre-line;
 }
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+.field :is(input, textarea) {
+  font-weight: 400;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.jira-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.attachment > input:first-child {
+  flex: 2;
+}
+.attachment > input:not(:first-child) {
+  flex: 1;
+}
+.step-preview .row {
+  font-size: 12px;
+  padding-block: 5px;
+  border-top: 1px solid var(--border-subtle);
+}
+@media (max-width: 1120px) {
+  header .import-jira span {
+    display: none;
+  }
+}

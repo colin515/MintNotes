@@ -1,0 +1,84 @@
+Allow to create a new Sprint
+
+
+Wichtige Details
+
+General
+More
+Beschreibung
+As ivyTeam member
+I want to be able to create a new Sprint
+that working capacity can be entered by the ivyTeam members and ultimately be displayed in the Sprint Overview
+ 
+- New Sprint Dialog
+  - Allows to define the following values
+    - Version code name
+    - Sprint number
+    - Start date
+    - End date
+    - Capacity to work on Sprint per ivyTeam member in percentage
+    - Ratio of story points per day
+  - Defaults are set based on the previous Sprint
+- New Sprint Task
+  - Capacity is set based on what is already set in the Sprint
+  - The values defined are set in the Sprint
+
+
+"Acceptance Criteria" hinzufügen
+
+Verknüpften Vorgang hinzufügen
+
+Anhänge
+
+Alle
+
+
+Name
+Hinzugefügt am
+Hinzugefügt von
+
+
+Sprint 2: Quality Gate - Titlis 16
+Nov. 03, 2026
+
+
+
+
+Ivy Project World
+Okt. 28, 2026
+
+
+
+
+Sprint 32: Quality Gate - Diavolezza 14
+Sep. 23, 2026
+
+
+Sub-Tasks
+
+100 % erledigt
+
+Vorgang
+
+
+Aktivität
+Kommentare
+
+
+Alle
+
+
+
+
+- 
+- Lukas Gigervor 2 Monaten
+- 
+- 
+- Tested on commit 568ec8f
+- works  
+- Feedback:
+  - Missing validation: I can enter an end date that is earlier than the start date.
+  - How are the initial values for start and end date set? Looks like it just adds 3 weeks to the previous dates? Fine for now, but maybe you can introduce more sophisticated logic in the future.
+- Please add acceptance criteria to stories you resolve in the future.
+- 
+-

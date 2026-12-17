@@ -1,6 +1,6 @@
 // Keep the displayed timestamp. Relative dates refer to when the page was copied.
 const month =
-  /(?:Jan|Feb|Mar|Mär|Mrz|Apr|Mai|May|Jun|Jul|Aug|Sep|Oct|Okt|Nov|Dec|Dez)\p{L}*\.?/
+  /(?:Jan|Feb|Mar|Mär|Mrz|Apr|Mai|May|Jun|Jul|Aug|Sep|Oct|Okt|Nov|Dec|Dez)\p{L}*\.?/u
     .source;
 const stamp = [
   /vor\s*\d+\s*(?:Sekunden?|Minuten?|Stunden?|Tagen?|Wochen?|Monaten?|Jahren?)/

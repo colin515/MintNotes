@@ -30,6 +30,7 @@ export function CommandPalette() {
     list = useRef<HTMLDivElement>(null);
   const close = () => modal(null);
   const actions = [
+    { title: "Import Jira Story", run: () => modal({ type: "jira" }) },
     { title: "New Task", run: () => modal({ type: "create" }) },
     ...(["general", "coding", "upcoming", "archive", "settings"] as const).map(
       (v) => ({ title: "Go to " + titleCase(v), run: () => go(v) }),

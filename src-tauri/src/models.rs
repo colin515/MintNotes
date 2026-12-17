@@ -43,6 +43,7 @@ record!(Task {
     due_date: Opt,
     due_time: Opt,
     tags: Opt,
+    jira_json: Opt,
     completed_at: Opt,
     done_date: Opt,
     is_recurring_snapshot: u8,
@@ -52,6 +53,8 @@ record!(Task {
     updated_at: String
 });
 record!(Subtask {
+    parent_id: Opt,
+    origin: Opt,
     id: String,
     task_id: String,
     title: String,
@@ -231,6 +234,9 @@ impl Data {
             {
                 date.parse::<NaiveDate>()?;
             }
+            if let Some(raw) = &t.jira_json {
+                serde_json::from_str::<crate::jira::Jira>(raw)?;
+            }
             if let Some(rule) = &t.recur_rule_json {
                 validate_rule(rule)?;
             }
@@ -251,7 +257,18 @@ impl Data {
                 );
             }
         }
+        let subs: std::collections::HashMap<_, _> =
+            self.subtasks.iter().map(|s| (&s.id, s)).collect();
         for sub in &self.subtasks {
+            let mut seen = HashSet::new();
+            let mut node = sub;
+            while let Some(parent) = &node.parent_id {
+                ensure!(seen.insert(parent), "Subtask cycle");
+                node = subs
+                    .get(parent)
+                    .ok_or_else(|| anyhow::anyhow!("Missing parent subtask"))?;
+                ensure!(node.task_id == sub.task_id, "Invalid subtask parent");
+            }
             self.task(&sub.task_id)?;
             ensure!(
                 !sub.title.trim().is_empty()

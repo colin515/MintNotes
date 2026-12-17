@@ -26,6 +26,7 @@ import { ContextMenu } from "./components/tasks/ContextMenu";
 import { DetailDrawer } from "./components/tasks/DetailDrawer";
 import { UpcomingView } from "./components/upcoming/UpcomingView";
 import { ArchiveView } from "./components/archive/ArchiveView";
+import { ImportJiraModal } from "./components/jira/ImportJiraModal";
 import { ImportPrModal } from "./components/coding/ImportPrModal";
 import { Modal } from "./components/common/Modal";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
@@ -170,6 +171,7 @@ export default function App() {
       )}
       {popup && <ContextMenu {...popup} close={() => context(undefined)} />}
       {dialog?.type === "create" && <CreateEditModal {...dialog} />}
+      {dialog?.type === "jira" && <ImportJiraModal />}
       {dialog?.type === "palette" && <CommandPalette />}
       {(dialog?.type === "manual" || dialog?.type === "import") && (
         <ImportPrModal task={dialog.task} manual={dialog.type === "manual"} />

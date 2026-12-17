@@ -102,7 +102,9 @@ pub fn search(db: &Connection, query: &str) -> Result<Vec<Value>> {
             ("in","general"|"coding")=>{values.push(value.to_owned());"t.section=?"},
             ("status",v) if !v.is_empty()=>{values.push(v.replace('-',"_"));"t.status=?"},
             ("prio",v) if !v.is_empty()=>{values.push(if v=="high"{"important"}else{v}.to_owned());"t.priority=?"},
-            ("has","comment")=>"EXISTS(SELECT 1 FROM review_comments WHERE task_id=t.id)",
+            ("has","comment")=>"(EXISTS(SELECT 1 FROM review_comments WHERE task_id=t.id)
+                OR EXISTS(SELECT 1 FROM review_rounds WHERE task_id=t.id AND summary_body!='')
+                OR json_array_length(t.jira_json,'$.comments')>0)",
             ("has","subtask")=>"EXISTS(SELECT 1 FROM subtasks WHERE task_id=t.id)",
             ("due","today")=>"coalesce(t.next_due,t.due_date)=?1",
             ("due","overdue")=>"(coalesce(t.next_due,t.due_date)<?1 OR

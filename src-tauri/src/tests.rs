@@ -263,3 +263,40 @@ fn folded_search_filters_and_typos() {
             .contains("Größe")
     );
 }
+
+#[test]
+fn jira_import_is_atomic_nested_searchable_and_undoable() {
+    let (_tmp, mut s) = setup();
+    let start = add(&mut s, "general", "normal");
+    let mut action = json!({"kind":"create","section":"general","title":"Story","description_md":"Spec","priority":"important","attach":start,
+    "jira":{"metadata":{"key":"DEV-20","priority":"High","type":"Story","status":"In progress","assignee":"Lena","sprint":"Winter","labels":"demo","criteria":"validation","linked":"DEV-99","completion":"","children":"","extra":"",
+    "attachments":[{"name":"Titlis","date":"Nov. 03, 2026","author":"Ada"}],
+    "comments":[{"author":"Lukas Giger","date":"vor 2 Monaten","body":"Tested on commit 568ec8f"}]},
+    "status":"in_progress","steps":[{"origin":"Description","title":"Dialog","parent":null,"priority":"important","status":"open"},{"origin":"Description","title":"Capacity","parent":7,"priority":"important","status":"open"}]}});
+    assert!(run(&mut s, action.clone()).is_err());
+    assert!(db::search(&s.db, "Titlis").unwrap().is_empty());
+    action["jira"]["steps"][1]["parent"] = json!(0);
+    let d = run(&mut s, action).unwrap();
+    assert_eq!(d.subtasks[1].parent_id.as_ref(), Some(&d.subtasks[0].id));
+    assert_eq!(d.tasks[1].depends_on_id.as_ref(), Some(&start));
+    assert_eq!(d.tasks[0].priority, "important");
+    assert_eq!(db::load(&s.db).unwrap(), d);
+    for (q, kind) in [
+        ("DEV-99", "jira"),
+        ("Titlis", "attachment"),
+        ("has:comment 568ec8f", "jira_comment"),
+        ("Lukas Giger", "jira_comment"),
+        ("has:subtask Capacity", "subtask"),
+    ] {
+        assert_eq!(db::search(&s.db, q).unwrap()[0]["entity_type"], kind);
+    }
+    run(
+        &mut s,
+        json!({"kind":"sub","id":d.tasks[1].id,"sub":d.subtasks[0].id,"remove":true}),
+    )
+    .unwrap();
+    assert!(db::load(&s.db).unwrap().subtasks[0].parent_id.is_none());
+    assert_eq!(s.undo().unwrap(), d);
+    assert_eq!(s.undo().unwrap().tasks.len(), 1);
+    assert!(db::search(&s.db, "Titlis").unwrap().is_empty());
+}

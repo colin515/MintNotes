@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import type { Data, Task, View, Action, Status, Section, Hit } from "./types";
 export type Dialog =
   | { type: "create"; section?: Section; task?: Task }
-  | { type: "palette" }
+  | { type: "palette" | "jira" }
   | { type: "reason"; task: Task; status: Status }
   | { type: "import" | "manual" | "purge"; task: Task };
 export type AppState = {

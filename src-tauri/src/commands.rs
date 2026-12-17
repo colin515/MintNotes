@@ -18,6 +18,7 @@ pub enum Action {
         due_time: Opt,
         tags: Opt,
         attach: Opt,
+        jira: Option<Box<crate::jira::Import>>,
     },
     Edit {
         id: String,
@@ -205,6 +206,7 @@ impl Data {
                 due_time,
                 tags,
                 attach,
+                jira,
             } => {
                 let sort_order = self.bottom(&section, &priority);
                 let id = uuid();
@@ -221,6 +223,10 @@ impl Data {
                     due_date,
                     due_time,
                     tags: clean(tags),
+                    jira_json: jira
+                        .as_ref()
+                        .map(|j| serde_json::to_string(&j.metadata))
+                        .transpose()?,
                     status: "open".into(),
                     status_changed_at: stamp.clone(),
                     status_note: None,
@@ -233,6 +239,17 @@ impl Data {
                     created_at: stamp.clone(),
                     updated_at: stamp,
                 });
+                if let Some(import) = jira {
+                    crate::jira::insert_steps(self, &id, import.steps)?;
+                    if import.status != "open" {
+                        self.apply(Status {
+                            id: id.clone(),
+                            status: import.status,
+                            note: None,
+                            next_due: None,
+                        })?;
+                    }
+                }
                 if let Some(parent) = attach {
                     self.link(&id, &parent)?;
                 }
@@ -361,13 +378,20 @@ impl Data {
                         original.completed_at = Some(stamp.clone());
                         original.done_date = Some(today());
                         original.updated_at = stamp.clone();
+                        let copies: std::collections::HashMap<_, _> = self
+                            .subtasks
+                            .iter()
+                            .filter(|s| s.task_id == id)
+                            .map(|s| (s.id.clone(), uuid()))
+                            .collect();
                         let saved: Vec<_> = self
                             .subtasks
                             .iter_mut()
                             .filter(|s| s.task_id == id)
                             .map(|s| {
                                 let mut copy = s.clone();
-                                copy.id = uuid();
+                                copy.id = copies[&s.id].clone();
+                                copy.parent_id = s.parent_id.as_ref().map(|p| copies[p].clone());
                                 copy.task_id = original.id.clone();
                                 s.status = "open".into();
                                 s.updated_at = stamp.clone();
@@ -437,6 +461,8 @@ impl Data {
                 for title in titles {
                     order += 1.;
                     self.subtasks.push(Subtask {
+                        parent_id: None,
+                        origin: None,
                         id: uuid(),
                         task_id: id.clone(),
                         title: title.trim().into(),
@@ -474,6 +500,7 @@ impl Data {
                     s.priority = priority;
                 }
                 s.updated_at = stamp.clone();
+                let parent = s.parent_id.clone();
                 if let Some(dest) = target {
                     let mut items = self
                         .subtasks
@@ -497,6 +524,13 @@ impl Data {
                     }
                 }
                 if remove == Some(true) {
+                    for child in self
+                        .subtasks
+                        .iter_mut()
+                        .filter(|c| c.parent_id.as_ref() == Some(&sub))
+                    {
+                        child.parent_id = parent.clone();
+                    }
                     self.subtasks.retain(|s| s.id != sub);
                 }
             }

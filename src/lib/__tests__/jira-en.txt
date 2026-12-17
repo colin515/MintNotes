@@ -1,0 +1,38 @@
+MINT-82 Add an offline export
+Details
+Type: Story
+Priority
+High
+Status: In progress
+Assignee: Jane Adams
+Sprint: Winter 4
+Labels: export, offline
+Description
+A portable export.
+- Add a dialog
+  - Ask for a path
+Acceptance Criteria
+- Save a file
+- Report failures
+Linked work items
+is blocked by MINT-41
+Attachments
+All
+Name	Added on	Added by
+layout.pdf	Nov. 03, 2026	Jane Adams
+proof.png	2026-10-27	Sam Lee
+Child issues
+50% done
+Issue
+MINT-83 Write UI Low Done
+MINT-84 Add tests High
+Activity
+Comments
+All
+Jane Adams2 months ago
+Tested on commit 1234567
+Feedback:
+  - Check cancellation
+John Doe
+yesterday
+Please support spaces

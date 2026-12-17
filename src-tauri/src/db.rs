@@ -13,7 +13,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
     let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     anyhow::ensure!(
-        version <= 3,
+        version <= 4,
         "Database created by a newer MintNotes version"
     );
     let tx = db.transaction()?;
@@ -25,6 +25,9 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     if version < 3 {
         tx.execute_batch(include_str!("003.sql"))?;
+    }
+    if version < 4 {
+        tx.execute_batch(include_str!("004.sql"))?;
     }
     let data = load(&tx)?;
     data.validate()?;
@@ -195,6 +198,28 @@ fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
         .join(" "),
     )?;
     add("note", id, None, "Note", &t.description_md)?;
+    if let Some(raw) = &t.jira_json {
+        let jira: crate::jira::Jira = serde_json::from_str(raw)?;
+        add("jira", &format!("jira-{id}"), None, "Jira", &jira.details())?;
+        for (i, a) in jira.attachments.iter().enumerate() {
+            add(
+                "attachment",
+                &format!("attachment-{id}-{i}"),
+                None,
+                "Attachment",
+                &format!("{} {} {}", a.name, a.date, a.author),
+            )?;
+        }
+        for (i, c) in jira.comments.iter().enumerate() {
+            add(
+                "jira_comment",
+                &format!("comment-{id}-{i}"),
+                Some(&c.author),
+                "Jira comment",
+                &format!("{} {} {}", c.author, c.date, c.body),
+            )?;
+        }
+    }
     for s in data.subtasks.iter().filter(|s| s.task_id == id) {
         add(
             "subtask",

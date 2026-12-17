@@ -1,3 +1,4 @@
+import type { Jira, Step } from "./jira";
 import type { Thread } from "./prCommentParser";
 export const priorities = [
   "blocker",
@@ -36,6 +37,7 @@ export type Task = {
   due_date: string | null;
   due_time: string | null;
   tags: string | null;
+  jira_json: string | null;
   completed_at: string | null;
   done_date: string | null;
   is_recurring_snapshot: number;
@@ -45,6 +47,8 @@ export type Task = {
   updated_at: string;
 };
 export type Subtask = {
+  parent_id: string | null;
+  origin: string | null;
   id: string;
   task_id: string;
   title: string;
@@ -125,6 +129,7 @@ export type Action =
       due_time?: string;
       tags?: string;
       attach?: string;
+      jira?: { metadata: Jira; status: Status; steps: Step[] };
     }
   | {
       kind: "edit";

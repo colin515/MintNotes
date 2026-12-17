@@ -9,6 +9,7 @@ import { Priority, Status } from "./TaskCard";
 import { InlineTitle } from "../common/InlineTitle";
 import { SubtaskList } from "../subtasks/SubtaskList";
 import { PrReviewSection } from "../coding/PrReviewSection";
+import { JiraDetails } from "../jira/JiraDetails";
 import { ArchiveDetailView } from "../archive/ArchiveDetailView";
 function Note({ t, locked }: { t: Task; locked: boolean }) {
   const { change } = useApp(),
@@ -179,6 +180,7 @@ export function DetailDrawer({ t, hit }: { t: Task; hit?: Hit }) {
           {t.section === "coding" && (
             <PrReviewSection task={t} locked={locked} match={hit?.entity_id} />
           )}
+          {t.jira_json && <JiraDetails id={t.id} raw={t.jira_json} />}
           <Note t={t} locked={locked} />
           {locked ? (
             <ArchiveDetailView task={t} />
