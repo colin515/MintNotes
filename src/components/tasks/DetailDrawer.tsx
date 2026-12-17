@@ -9,6 +9,7 @@ import { Priority, Status } from "./TaskCard";
 import { InlineTitle } from "../common/InlineTitle";
 import { SubtaskList } from "../subtasks/SubtaskList";
 import { PrReviewSection } from "../coding/PrReviewSection";
+import { JiraDetails } from "../jira/JiraDetails";
 import { ArchiveDetailView } from "../archive/ArchiveDetailView";
 function Note({ t, locked }: { t: Task; locked: boolean }) {
   const { change } = useApp(),
@@ -88,7 +89,9 @@ export function DetailDrawer({ t, hit }: { t: Task; hit?: Hit }) {
       );
       if (item) {
         item.scrollIntoView({ block: "center" });
+        drawer.current?.querySelector(".match")?.classList.remove("match");
         item.classList.add("match");
+        item.focus({ preventScroll: true });
       }
     }, 190);
     return () => clearTimeout(timer);
@@ -149,6 +152,12 @@ export function DetailDrawer({ t, hit }: { t: Task; hit?: Hit }) {
                 )}
               </>
             )}
+            {(t.next_due || t.due_date) && (
+              <span className="badge">
+                Due {t.next_due ?? t.due_date} {t.due_time}
+              </span>
+            )}
+            {t.tags && <span className="badge">{t.tags}</span>}
             {t.repo && <span className="tag">#{t.repo}</span>}
             {!locked && t.section === "general" && (
               <button className="badge" onClick={edit}>
@@ -163,13 +172,15 @@ export function DetailDrawer({ t, hit }: { t: Task; hit?: Hit }) {
         </div>
         <div className="drawer-body stack">
           <SubtaskList
-            key={t.id + "-" + (t.status === "in_pr_review")}
+            key={t.id + "-" + (t.status === "in_pr_review") + hit?.entity_id}
+            reveal={hit?.entity_type === "subtask"}
             task={t}
             locked={locked}
           />
           {t.section === "coding" && (
             <PrReviewSection task={t} locked={locked} match={hit?.entity_id} />
           )}
+          {t.jira_json && <JiraDetails id={t.id} raw={t.jira_json} />}
           <Note t={t} locked={locked} />
           {locked ? (
             <ArchiveDetailView task={t} />

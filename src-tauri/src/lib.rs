@@ -1,7 +1,10 @@
 mod backup;
 mod commands;
 mod db;
+mod jira;
 mod models;
+mod reminders;
+mod search;
 use anyhow::{ensure, Context, Result};
 use commands::Action;
 use models::*;
@@ -101,7 +104,7 @@ fn undo(s: Shared) -> Result<Data, String> {
     call(s, Store::undo)
 }
 #[tauri::command]
-fn search(s: Shared, query: String) -> Result<Vec<Value>, String> {
+async fn search(s: Shared<'_>, query: String) -> Result<Vec<Value>, String> {
     call(s, |s| db::search(&s.db, &query))
 }
 #[tauri::command]
@@ -184,6 +187,7 @@ pub fn run() {
     let mut db = db::open(&base.join("mintnotes.db")).expect("Cannot open MintNotes database");
     backup::daily(&mut db, &dir, &today()).expect("Daily backup failed");
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(Mutex::new(Store {
             db,
             dir,
@@ -192,6 +196,7 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             read,
+            reminders::start_reminders,
             copy_code,
             change,
             undo,

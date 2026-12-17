@@ -107,15 +107,18 @@ export function CreateEditModal({
   section: initial,
   task,
 }: {
-  section: Section;
+  section?: Section;
   task?: Task;
 }) {
   const { data, modal, repo: filter, today, change, expand } = useApp();
-  const [section, select] = useState(initial),
+  const [section, select] = useState<Section>(initial ?? "general"),
     [title, set] = useState(task?.title ?? ""),
     [p, priority] = useState<Priority>(task?.priority ?? "normal"),
     [note, notes] = useState(task?.description_md ?? ""),
     [repo, tag] = useState(task?.repo ?? filter);
+  const [date, setDate] = useState(task?.due_date ?? ""),
+    [time, setTime] = useState(task?.due_time ?? ""),
+    [tags, setTags] = useState(task?.tags ?? "");
   const [rule, schedule] = useState<Rule | undefined>(
     task?.recur_rule_json ? JSON.parse(task.recur_rule_json) : undefined,
   );
@@ -123,7 +126,18 @@ export function CreateEditModal({
     [busy, saving] = useState(false);
   const close = () => modal(null);
   return (
-    <Modal title={task ? "Edit Task" : "New Task"} close={close}>
+    <Modal
+      title={
+        task
+          ? "Edit Task"
+          : !initial
+            ? "New Task"
+            : initial === "coding"
+              ? "New Coding Task"
+              : "New General Task"
+      }
+      close={close}
+    >
       <form
         className="stack"
         onSubmit={async (e) => {
@@ -134,6 +148,9 @@ export function CreateEditModal({
             title,
             description_md: note,
             repo: section === "coding" ? repo : undefined,
+            tags,
+            due_date: (!r && date) || undefined,
+            due_time: ((r || date) && time) || undefined,
             rule: r && JSON.stringify(r),
             due: r
               ? (JSON.stringify(r) === task?.recur_rule_json &&
@@ -171,15 +188,17 @@ export function CreateEditModal({
         />
         {!task && (
           <div className="row">
-            <PillDropdown
-              kind="control"
-              options={["general", "coding"] as const}
-              value={section}
-              onChange={(s) => {
-                select(s);
-                link(undefined);
-              }}
-            />
+            {!initial && (
+              <PillDropdown
+                kind="control"
+                options={["general", "coding"] as const}
+                value={section}
+                onChange={(s) => {
+                  select(s);
+                  link(undefined);
+                }}
+              />
+            )}
             <PillDropdown options={priorities} value={p} onChange={priority} />
           </div>
         )}
@@ -200,6 +219,43 @@ export function CreateEditModal({
             </datalist>
           </>
         )}
+        <div className="row wrap schedule">
+          {section === "general" && rule ? (
+            <small>
+              Next due{" "}
+              {JSON.stringify(rule) === task?.recur_rule_json
+                ? task.next_due
+                : rule.freq === "monthly-day" &&
+                    !(rule.dayOfMonth >= 1 && rule.dayOfMonth <= 31)
+                  ? "—"
+                  : computeNextDue(rule, today, true)}
+            </small>
+          ) : (
+            <label>
+              Due date{" "}
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </label>
+          )}
+          <label className="end">
+            Time{" "}
+            <input
+              type="time"
+              value={time}
+              disabled={!date && !(rule && section === "general")}
+              onChange={(e) => setTime(e.target.value)}
+            />
+          </label>
+        </div>
+        <input
+          aria-label="Tags"
+          placeholder="Tags, separated by commas"
+          value={tags}
+          onChange={(e) => setTags(e.target.value)}
+        />
         <textarea
           rows={4}
           placeholder="Notes in Markdown"

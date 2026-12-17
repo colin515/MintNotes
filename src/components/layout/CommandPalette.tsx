@@ -1,23 +1,37 @@
 import { useState, useEffect, useRef } from "react";
-import { Search, ArrowRight } from "lucide-react";
+import { Search, ArrowRight, Archive } from "lucide-react";
 import { useApp } from "../../lib/context";
 import { api } from "../../lib/api";
 import { titleCase, active } from "../../lib/types";
 import { useSearch } from "../../hooks/useSearch";
 import { Modal } from "../common/Modal";
 import { Snippet } from "../archive/ArchiveView";
+const archived = (scope: string) => !["upcoming", "active"].includes(scope);
+const filters = [
+  "in:general",
+  "in:coding",
+  "in:archive",
+  "prio:important",
+  "status:open",
+  "has:comment",
+  "has:subtask",
+  "due:today",
+  "due:overdue",
+  "is:recurring",
+];
 export function CommandPalette() {
   const { data, modal, open, go, change, today, notify } = useApp();
   const [q, set] = useState(""),
     [idx, choose] = useState(0),
-    hits = useSearch(q),
+    input = useRef<HTMLInputElement>(null),
+    hits = [...useSearch(q)].sort(
+      (a, b) => Number(archived(a.scope)) - Number(archived(b.scope)),
+    ),
     list = useRef<HTMLDivElement>(null);
   const close = () => modal(null);
   const actions = [
-    ...(["general", "coding"] as const).map((section) => ({
-      title: "New " + titleCase(section) + " Task",
-      run: () => modal({ type: "create", section }),
-    })),
+    { title: "Import Jira Story", run: () => modal({ type: "jira" }) },
+    { title: "New Task", run: () => modal({ type: "create" }) },
     ...(["general", "coding", "upcoming", "archive", "settings"] as const).map(
       (v) => ({ title: "Go to " + titleCase(v), run: () => go(v) }),
     ),
@@ -28,7 +42,10 @@ export function CommandPalette() {
           {
             kind: "setting",
             key: "theme",
-            value: data.settings.theme === "dark" ? "light" : "dark",
+            value:
+              document.documentElement.dataset.theme === "dark"
+                ? "light"
+                : "dark",
           },
           "",
         ),
@@ -44,9 +61,10 @@ export function CommandPalette() {
           .catch((e) => notify(String(e))),
     },
   ].filter((a) => a.title.toLowerCase().includes(q.toLowerCase()));
+  const tasks = new Map(data.tasks.map((t) => [t.id, t]));
   const results = q.trim()
     ? hits.flatMap((hit) => {
-        const t = data.tasks.find((v) => v.id === hit.task_id);
+        const t = tasks.get(hit.task_id);
         return t
           ? [
               {
@@ -68,6 +86,19 @@ export function CommandPalette() {
       })
     : [];
   const items = [...actions, ...results];
+  const tokens = q.trim().split(/\s+/).filter(Boolean);
+  function toggle(filter: string) {
+    const key = filter.split(":")[0];
+    const next = tokens.includes(filter)
+      ? tokens.filter((t) => t !== filter)
+      : [
+          ...tokens.filter((t) => key === "has" || !t.startsWith(key + ":")),
+          filter,
+        ];
+    set(next.join(" ") + " ");
+    choose(0);
+    input.current?.focus();
+  }
   const select = (n: number) => {
     if (items[n]) {
       close();
@@ -82,8 +113,9 @@ export function CommandPalette() {
       <label className="search-field">
         <Search />
         <input
+          ref={input}
           autoFocus
-          placeholder="Search all tasks, code and commands…"
+          placeholder="Search tasks, notes, Jira, reviews and commands…"
           value={q}
           onChange={(e) => {
             set(e.target.value);
@@ -101,27 +133,50 @@ export function CommandPalette() {
           }}
         />
       </label>
-      <div className="commands" ref={list}>
-        {items.map((item, i) => (
+      <div className="row wrap filters search-filters">
+        {filters.map((f) => (
           <button
-            key={i}
-            className={idx === i ? "active" : ""}
-            onClick={() => select(i)}
+            key={f}
+            aria-pressed={tokens.includes(f)}
+            className={tokens.includes(f) ? "active" : "quiet"}
+            onClick={() => toggle(f)}
           >
-            <ArrowRight />
-            <span>
-              {item.title}
-              {i >= actions.length && (
-                <>
-                  <small> · {results[i - actions.length].hit.label}</small>
-                  <Snippet hit={results[i - actions.length].hit} />
-                </>
-              )}
-            </span>
+            {f}
           </button>
         ))}
+      </div>
+      <div className="commands" ref={list}>
+        {items.map((item, i) => {
+          const hit = results[i - actions.length]?.hit;
+          const archive = hit && archived(hit.scope);
+          return (
+            <button
+              aria-current={idx === i}
+              key={i}
+              className={idx === i ? "active" : ""}
+              onClick={() => select(i)}
+            >
+              {archive ? <Archive /> : <ArrowRight />}
+              <span>
+                {item.title}
+                {hit && (
+                  <>
+                    <small>
+                      {" "}
+                      · {archive && hit.scope !== "archive" ? "Archive / " : ""}
+                      {titleCase(hit.scope)} · {hit.label}
+                      {hit.reviewer && " · " + hit.reviewer}
+                    </small>
+                    <Snippet hit={hit} />
+                  </>
+                )}
+              </span>
+            </button>
+          );
+        })}
         {!items.length && <p>No matches</p>}
       </div>
+      <small>↑ ↓ Navigate　 Enter Open　 Esc Close</small>
     </Modal>
   );
 }

@@ -1,21 +1,26 @@
 import { CalendarDays } from "lucide-react";
 import { useApp } from "../../lib/context";
-import { active } from "../../lib/types";
+import { active, type Task } from "../../lib/types";
 import { parseDate, shifted } from "../../lib/recurrence";
 import { Priority, Metadata } from "../tasks/TaskCard";
 import { EmptyState } from "../common/EmptyState";
 import { InlineTitle } from "../common/InlineTitle";
+const deadline = (t: Task) => t.next_due ?? t.due_date ?? "";
 export function UpcomingView() {
   const { data, today, open, change, menu } = useApp();
   const items = data.tasks
-    .filter((t) => active(t) && t.next_due && t.next_due > today)
-    .sort((a, b) => a.next_due!.localeCompare(b.next_due!));
+    .filter((t) => active(t) && deadline(t) > today)
+    .sort(
+      (a, b) =>
+        deadline(a).localeCompare(deadline(b)) ||
+        (a.due_time ?? "").localeCompare(b.due_time ?? ""),
+    );
   if (!items.length)
     return (
       <EmptyState
         icon={CalendarDays}
-        message="No upcoming routines"
-        hint="Press N and choose a repeat schedule"
+        message="No upcoming deadlines"
+        hint="Press N and set a due date or repeat schedule"
       />
     );
   return (
@@ -31,9 +36,9 @@ export function UpcomingView() {
         >
           <Priority t={t} />
           <span className="date">
-            {t.next_due === shifted(today, 1)
+            {deadline(t) === shifted(today, 1)
               ? "Tomorrow"
-              : parseDate(t.next_due!).toLocaleDateString("en-US", {
+              : parseDate(deadline(t)).toLocaleDateString("en-US", {
                   weekday: "short",
                   month: "short",
                   day: "numeric",
@@ -57,8 +62,10 @@ export function UpcomingView() {
                   kind: "edit",
                   id: t.id,
                   schedule: true,
-                  rule: t.recur_rule_json!,
-                  due: today,
+                  ...(t.recur_rule_json
+                    ? { rule: t.recur_rule_json, due: today }
+                    : { due_date: today }),
+                  due_time: t.due_time ?? undefined,
                 },
                 "Moved to today",
               )

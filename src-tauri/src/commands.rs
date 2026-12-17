@@ -14,7 +14,11 @@ pub enum Action {
         description_md: String,
         rule: Opt,
         due: Opt,
+        due_date: Opt,
+        due_time: Opt,
+        tags: Opt,
         attach: Opt,
+        jira: Option<Box<crate::jira::Import>>,
     },
     Edit {
         id: String,
@@ -23,6 +27,9 @@ pub enum Action {
         repo: Opt,
         rule: Opt,
         due: Opt,
+        due_date: Opt,
+        due_time: Opt,
+        tags: Opt,
         schedule: Option<bool>,
     },
     Priority {
@@ -195,7 +202,11 @@ impl Data {
                 description_md,
                 rule,
                 due,
+                due_date,
+                due_time,
+                tags,
                 attach,
+                jira,
             } => {
                 let sort_order = self.bottom(&section, &priority);
                 let id = uuid();
@@ -209,6 +220,13 @@ impl Data {
                     repo: clean(repo),
                     recur_rule_json: rule,
                     next_due: due,
+                    due_date,
+                    due_time,
+                    tags: clean(tags),
+                    jira_json: jira
+                        .as_ref()
+                        .map(|j| serde_json::to_string(&j.metadata))
+                        .transpose()?,
                     status: "open".into(),
                     status_changed_at: stamp.clone(),
                     status_note: None,
@@ -221,6 +239,17 @@ impl Data {
                     created_at: stamp.clone(),
                     updated_at: stamp,
                 });
+                if let Some(import) = jira {
+                    crate::jira::insert_steps(self, &id, import.steps)?;
+                    if import.status != "open" {
+                        self.apply(Status {
+                            id: id.clone(),
+                            status: import.status,
+                            note: None,
+                            next_due: None,
+                        })?;
+                    }
+                }
                 if let Some(parent) = attach {
                     self.link(&id, &parent)?;
                 }
@@ -232,6 +261,9 @@ impl Data {
                 repo,
                 rule,
                 due,
+                due_date,
+                due_time,
+                tags,
                 schedule,
             } => {
                 self.live(&id)?;
@@ -245,7 +277,12 @@ impl Data {
                 if repo.is_some() {
                     t.repo = clean(repo);
                 }
+                if tags.is_some() {
+                    t.tags = clean(tags);
+                }
                 if schedule == Some(true) {
+                    t.due_date = due_date;
+                    t.due_time = due_time;
                     t.recur_rule_json = rule;
                     t.next_due = due;
                 }
@@ -336,17 +373,25 @@ impl Data {
                         original.status = status;
                         original.recur_rule_json = None;
                         original.next_due = None;
+                        original.due_time = None;
                         original.status_changed_at = stamp.clone();
                         original.completed_at = Some(stamp.clone());
                         original.done_date = Some(today());
                         original.updated_at = stamp.clone();
+                        let copies: std::collections::HashMap<_, _> = self
+                            .subtasks
+                            .iter()
+                            .filter(|s| s.task_id == id)
+                            .map(|s| (s.id.clone(), uuid()))
+                            .collect();
                         let saved: Vec<_> = self
                             .subtasks
                             .iter_mut()
                             .filter(|s| s.task_id == id)
                             .map(|s| {
                                 let mut copy = s.clone();
-                                copy.id = uuid();
+                                copy.id = copies[&s.id].clone();
+                                copy.parent_id = s.parent_id.as_ref().map(|p| copies[p].clone());
                                 copy.task_id = original.id.clone();
                                 s.status = "open".into();
                                 s.updated_at = stamp.clone();
@@ -416,6 +461,8 @@ impl Data {
                 for title in titles {
                     order += 1.;
                     self.subtasks.push(Subtask {
+                        parent_id: None,
+                        origin: None,
                         id: uuid(),
                         task_id: id.clone(),
                         title: title.trim().into(),
@@ -453,6 +500,7 @@ impl Data {
                     s.priority = priority;
                 }
                 s.updated_at = stamp.clone();
+                let parent = s.parent_id.clone();
                 if let Some(dest) = target {
                     let mut items = self
                         .subtasks
@@ -476,6 +524,13 @@ impl Data {
                     }
                 }
                 if remove == Some(true) {
+                    for child in self
+                        .subtasks
+                        .iter_mut()
+                        .filter(|c| c.parent_id.as_ref() == Some(&sub))
+                    {
+                        child.parent_id = parent.clone();
+                    }
                     self.subtasks.retain(|s| s.id != sub);
                 }
             }
@@ -600,7 +655,14 @@ impl Data {
                 ensure!(
                     matches!(
                         key.as_str(),
-                        "theme" | "accent" | "sidebar_collapsed" | "stale_days"
+                        "theme"
+                            | "accent"
+                            | "sidebar_collapsed"
+                            | "stale_days"
+                            | "notifications"
+                            | "lead"
+                            | "digest"
+                            | "toasts"
                     ),
                     "Unknown setting"
                 );

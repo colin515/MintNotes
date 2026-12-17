@@ -39,7 +39,36 @@ const clean = (s: string) =>
     .trim()
     .replace(/^(?:(?:[-*•☐]|\[[ xX]\]|\d+[.)])\s+)+/, "")
     .trim();
-function Item({ s, locked }: { s: Subtask; locked: boolean }) {
+// Keep each imported specification tree together when priorities change.
+function hierarchy(rows: Subtask[]) {
+  const children = new Map<string | null, Subtask[]>();
+  for (const row of rows) {
+    const siblings = children.get(row.parent_id) ?? [];
+    siblings.push(row);
+    children.set(row.parent_id, siblings);
+  }
+  const pending = (children.get(null) ?? [])
+    .map((s) => ({ s, depth: 0 }))
+    .reverse();
+  const list: typeof pending = [];
+  while (pending.length) {
+    const item = pending.pop()!;
+    list.push(item);
+    const nested = children.get(item.s.id) ?? [];
+    for (let i = nested.length - 1; i >= 0; i--)
+      pending.push({ s: nested[i], depth: item.depth + 1 });
+  }
+  return list;
+}
+function Item({
+  s,
+  locked,
+  depth,
+}: {
+  s: Subtask;
+  locked: boolean;
+  depth: number;
+}) {
   const { change } = useApp();
   const base = { kind: "sub" as const, id: s.task_id, sub: s.id };
   const n = general.indexOf(s.status),
@@ -52,9 +81,14 @@ function Item({ s, locked }: { s: Subtask; locked: boolean }) {
     <div
       className={"row sub " + s.status}
       data-entity={s.id}
+      title={s.origin ?? undefined}
       tabIndex={0}
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+      style={{
+        marginLeft: Math.min(depth, 6) * 14,
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }}
       onKeyDown={(e) => {
         if (!locked && e.target === e.currentTarget && e.code === "Space") {
           e.preventDefault();
@@ -114,17 +148,28 @@ function Item({ s, locked }: { s: Subtask; locked: boolean }) {
     </div>
   );
 }
-export function SubtaskList({ task, locked }: { task: Task; locked: boolean }) {
+export function SubtaskList({
+  task,
+  locked,
+  reveal,
+}: {
+  task: Task;
+  locked: boolean;
+  reveal?: boolean;
+}) {
   const { data, change, status } = useApp(),
     [value, set] = useState(""),
     [bulk, paste] = useState(""),
     [multiple, toggle] = useState(false);
   const review = task.status === "in_pr_review",
-    [fold, collapse] = useState(review);
+    [fold, collapse] = useState(review && !reveal);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
   );
-  const subs = data.subtasks.filter((s) => s.task_id === task.id).sort(order),
+  const tree = hierarchy(
+      data.subtasks.filter((s) => s.task_id === task.id).sort(order),
+    ),
+    subs = tree.map((item) => item.s),
     done = subs.filter((s) => s.status === "done").length;
   const all = done > 0 && done === subs.length,
     lines = bulk.split(/\r?\n/).map(clean).filter(Boolean);
@@ -187,8 +232,8 @@ export function SubtaskList({ task, locked }: { task: Task; locked: boolean }) {
               items={subs}
               strategy={verticalListSortingStrategy}
             >
-              {subs.map((s) => (
-                <Item key={s.id} s={s} locked={locked} />
+              {tree.map(({ s, depth }) => (
+                <Item depth={depth} key={s.id} s={s} locked={locked} />
               ))}
             </SortableContext>
           </DndContext>

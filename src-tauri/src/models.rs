@@ -40,6 +40,10 @@ record!(Task {
     repo: Opt,
     recur_rule_json: Opt,
     next_due: Opt,
+    due_date: Opt,
+    due_time: Opt,
+    tags: Opt,
+    jira_json: Opt,
     completed_at: Opt,
     done_date: Opt,
     is_recurring_snapshot: u8,
@@ -49,6 +53,8 @@ record!(Task {
     updated_at: String
 });
 record!(Subtask {
+    parent_id: Opt,
+    origin: Opt,
     id: String,
     task_id: String,
     title: String,
@@ -138,7 +144,7 @@ impl Data {
         ensure!(
             matches!(
                 s.get("theme").and_then(Value::as_str),
-                Some("light" | "dark")
+                Some("light" | "dark" | "system")
             ) && matches!(
                 s.get("accent").and_then(Value::as_str),
                 Some("mint" | "slate" | "indigo")
@@ -146,6 +152,7 @@ impl Data {
                 && matches!(s.get("stale_days").and_then(Value::as_u64), Some(1..)),
             "Invalid settings"
         );
+        crate::reminders::preferences(s)?;
         let mut ids = HashSet::new();
         for id in self
             .tasks
@@ -208,8 +215,27 @@ impl Data {
                         && t.next_due.is_none()),
                 "Invalid snapshot"
             );
-            for date in t.next_due.iter().chain(t.done_date.iter()) {
+            ensure!(
+                t.due_date.is_none() || t.next_due.is_none(),
+                "Conflicting due dates"
+            );
+            if let Some(time) = &t.due_time {
+                ensure!(
+                    t.next_due.is_some() || t.due_date.is_some(),
+                    "A time needs a date"
+                );
+                crate::reminders::parse_time(time)?;
+            }
+            for date in t
+                .next_due
+                .iter()
+                .chain(t.done_date.iter())
+                .chain(t.due_date.iter())
+            {
                 date.parse::<NaiveDate>()?;
+            }
+            if let Some(raw) = &t.jira_json {
+                serde_json::from_str::<crate::jira::Jira>(raw)?;
             }
             if let Some(rule) = &t.recur_rule_json {
                 validate_rule(rule)?;
@@ -231,7 +257,18 @@ impl Data {
                 );
             }
         }
+        let subs: std::collections::HashMap<_, _> =
+            self.subtasks.iter().map(|s| (&s.id, s)).collect();
         for sub in &self.subtasks {
+            let mut seen = HashSet::new();
+            let mut node = sub;
+            while let Some(parent) = &node.parent_id {
+                ensure!(seen.insert(parent), "Subtask cycle");
+                node = subs
+                    .get(parent)
+                    .ok_or_else(|| anyhow::anyhow!("Missing parent subtask"))?;
+                ensure!(node.task_id == sub.task_id, "Invalid subtask parent");
+            }
             self.task(&sub.task_id)?;
             ensure!(
                 !sub.title.trim().is_empty()

@@ -1,26 +1,28 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useEffectEvent } from "react";
 import { api } from "../lib/api";
 import type { Hit } from "../lib/types";
 import { useApp } from "../lib/context";
-export function useSearch(q: string) {
-  const { data, notify } = useApp(),
-    [results, set] = useState<Hit[]>([]);
+
+export function useSearch(input: string) {
+  const { data, notify } = useApp();
+  const query = input.trim();
+  const error = useEffectEvent(notify);
+  const [result, set] = useState<{ query: string; hits: Hit[] }>();
   useEffect(() => {
+    if (!query) return;
     let current = true;
-    const timer = setTimeout(() => {
-      if (q.trim())
-        api
-          .search(q)
-          .then((v) => {
-            if (current) set(v);
-          })
-          .catch((e) => notify(String(e)));
-      else set([]);
-    }, 120);
+    const timer = setTimeout(async () => {
+      try {
+        const hits = await api.search(query);
+        if (current) set({ query, hits });
+      } catch (e) {
+        if (current) error(String(e));
+      }
+    }, 90);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [q, data]);
-  return q.trim() ? results : [];
+  }, [query, data]);
+  return result?.query === query ? result.hits : [];
 }

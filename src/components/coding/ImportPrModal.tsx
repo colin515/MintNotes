@@ -145,12 +145,33 @@ export function ImportPrModal({
           placeholder={
             manual
               ? "Comment body"
-              : "Paste a GitHub review page or a single comment…"
+              : "Paste review threads, a diff, Jira comments or plain notes…"
           }
           onChange={(e) => set(e.target.value)}
         />
       ) : (
         <>
+          <details>
+            <summary>Original paste · keep unstructured text</summary>
+            <textarea
+              rows={8}
+              aria-label="Original paste"
+              value={raw}
+              onChange={(e) => set(e.target.value)}
+            />
+            <div className="row">
+              <button onClick={preview}>Parse again</button>
+              <button
+                onClick={() => {
+                  setSummary({ body: raw, reviewer: null });
+                  check(true);
+                  update([]);
+                }}
+              >
+                Use full text as summary
+              </button>
+            </div>
+          </details>
           {summary && (
             <label className="banner">
               <input
@@ -159,7 +180,14 @@ export function ImportPrModal({
                 onChange={(e) => check(e.target.checked)}
               />{" "}
               Reviewer Summary {summary.reviewer}
-              <p className="preserve">{summary.body}</p>
+              <textarea
+                aria-label="Review summary"
+                rows={5}
+                value={summary.body}
+                onChange={(e) =>
+                  setSummary({ ...summary, body: e.target.value })
+                }
+              />
             </label>
           )}
           {choices.map(({ item, state, checked }, i) => (
@@ -178,6 +206,42 @@ export function ImportPrModal({
                 />{" "}
                 {state} · {item.reviewer} {item.isOutdated && " · Outdated"}
               </label>
+              <textarea
+                aria-label="Comment body"
+                value={item.body}
+                rows={3}
+                onChange={(e) => {
+                  const edited = { ...item, body: e.target.value };
+                  edited.dedupeHash = hashThread(edited);
+                  update(
+                    choices.map((c, j) =>
+                      i === j
+                        ? {
+                            item: edited,
+                            checked: true,
+                            state: importState(edited, existing),
+                          }
+                        : c,
+                    ),
+                  );
+                }}
+              />
+              {(item.diffContext ||
+                item.suggestedChanges.length > 0 ||
+                item.suggestionArrow) && (
+                <details>
+                  <summary>Code and suggestions</summary>
+                  <pre>
+                    {[
+                      item.diffContext,
+                      item.suggestionArrow,
+                      ...item.suggestedChanges.map((s) => s.raw),
+                    ]
+                      .filter(Boolean)
+                      .join("\n")}
+                  </pre>
+                </details>
+              )}
               <input
                 value={item.title}
                 onChange={(e) =>

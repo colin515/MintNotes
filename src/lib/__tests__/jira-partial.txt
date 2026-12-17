@@ -1,0 +1,12 @@
+-
+Beschreibung&nbsp;
+  - Dialog prüfen
+    - Ändern
+"Acceptance Criteria" hinzufügen
+Add linked work item
+PrioritätHoch
+Zugewiesene Person: Ada
+Kommentare
+- 
+- AdaHeute
+- Bitte testen

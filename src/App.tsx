@@ -1,3 +1,4 @@
+import { useReminders } from "./hooks/useReminders";
 import { useState, useEffect } from "react";
 import { api } from "./lib/api";
 import { Context, type Dialog } from "./lib/context";
@@ -25,6 +26,7 @@ import { ContextMenu } from "./components/tasks/ContextMenu";
 import { DetailDrawer } from "./components/tasks/DetailDrawer";
 import { UpcomingView } from "./components/upcoming/UpcomingView";
 import { ArchiveView } from "./components/archive/ArchiveView";
+import { ImportJiraModal } from "./components/jira/ImportJiraModal";
 import { ImportPrModal } from "./components/coding/ImportPrModal";
 import { Modal } from "./components/common/Modal";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
@@ -53,6 +55,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
   useTheme(data?.settings);
+  useReminders(notify);
   function open(task?: Task, hit?: Hit) {
     show(task ? { id: task.id, hit } : undefined);
   }
@@ -114,7 +117,7 @@ export default function App() {
     if (key === "n")
       modal({
         type: "create",
-        section: view === "coding" ? "coding" : "general",
+        section: view === "general" || view === "coding" ? view : undefined,
       });
     if (key === "i" && selected?.section === "coding" && active(selected))
       modal({ type: "import", task: selected });
@@ -168,6 +171,7 @@ export default function App() {
       )}
       {popup && <ContextMenu {...popup} close={() => context(undefined)} />}
       {dialog?.type === "create" && <CreateEditModal {...dialog} />}
+      {dialog?.type === "jira" && <ImportJiraModal />}
       {dialog?.type === "palette" && <CommandPalette />}
       {(dialog?.type === "manual" || dialog?.type === "import") && (
         <ImportPrModal task={dialog.task} manual={dialog.type === "manual"} />

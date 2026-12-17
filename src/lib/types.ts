@@ -1,3 +1,4 @@
+import type { Jira, Step } from "./jira";
 import type { Thread } from "./prCommentParser";
 export const priorities = [
   "blocker",
@@ -33,6 +34,10 @@ export type Task = {
   repo: string | null;
   recur_rule_json: string | null;
   next_due: string | null;
+  due_date: string | null;
+  due_time: string | null;
+  tags: string | null;
+  jira_json: string | null;
   completed_at: string | null;
   done_date: string | null;
   is_recurring_snapshot: number;
@@ -42,6 +47,8 @@ export type Task = {
   updated_at: string;
 };
 export type Subtask = {
+  parent_id: string | null;
+  origin: string | null;
   id: string;
   task_id: string;
   title: string;
@@ -82,8 +89,12 @@ export type Review = {
   dedupe_hash: string;
 };
 export type Settings = {
-  theme: "dark" | "light";
+  theme: "dark" | "light" | "system";
   accent: "mint" | "indigo" | "slate";
+  notifications?: boolean;
+  lead?: number;
+  digest?: string;
+  toasts?: boolean;
   stale_days: number;
   sidebar_collapsed: boolean;
   last_auto_backup_date: string | null;
@@ -114,7 +125,11 @@ export type Action =
       repo?: string;
       rule?: string;
       due?: string;
+      due_date?: string;
+      due_time?: string;
+      tags?: string;
       attach?: string;
+      jira?: { metadata: Jira; status: Status; steps: Step[] };
     }
   | {
       kind: "edit";
@@ -125,6 +140,9 @@ export type Action =
       schedule?: boolean;
       rule?: string;
       due?: string;
+      due_date?: string;
+      due_time?: string;
+      tags?: string;
     }
   | {
       kind: "status";

@@ -162,3 +162,265 @@ fn failed_import_preserves_prior_records_and_index() {
     assert_eq!(db::load(&s.db).unwrap(), original);
     assert_eq!(db::search(&s.db, "cafe").unwrap().len(), 2);
 }
+
+#[test]
+fn reminder_occurrences_survive_restart_and_undo() {
+    let (tmp, mut s) = setup();
+    let id = add(&mut s, "coding", "important");
+    run(
+        &mut s,
+        json!({"kind":"edit","id":id,"schedule":true,"due_date":"2026-11-03","due_time":"12:00"}),
+    )
+    .unwrap();
+    run(&mut s,json!({"kind":"create","title":"Daily","section":"general","description_md":"","priority":"normal","due":"2026-11-03","rule":"{\"freq\":\"daily\"}"})).unwrap();
+    let check = |s: &mut Store, time: &str| {
+        let mut msg = String::new();
+        reminders::check(&mut s.db, time.parse().unwrap(), |body, _| {
+            msg = body.into();
+            Ok(())
+        })
+        .unwrap();
+        msg
+    };
+    assert_eq!(check(&mut s, "2026-11-03T08:59:00"), "");
+    assert!(check(&mut s, "2026-11-03T09:00:00").contains("Daily"));
+    assert_eq!(check(&mut s, "2026-11-03T11:44:59"), "");
+    assert!(check(&mut s, "2026-11-03T11:45:00").contains("Café"));
+    s.db = db::open(&tmp.path().join("mintnotes.db")).unwrap();
+    assert_eq!(check(&mut s, "2026-11-04T12:00:00"), "");
+    run(
+        &mut s,
+        json!({"kind":"edit","id":id,"schedule":true,"due_date":"2026-11-04"}),
+    )
+    .unwrap();
+    run(
+        &mut s,
+        json!({"kind":"setting","key":"notifications","value":false}),
+    )
+    .unwrap();
+    assert_eq!(check(&mut s, "2026-11-05T12:00:00"), "");
+    run(
+        &mut s,
+        json!({"kind":"setting","key":"notifications","value":true}),
+    )
+    .unwrap();
+    assert!(check(&mut s, "2026-11-05T12:00:00").contains("Overdue"));
+    s.undo().unwrap();
+    assert_eq!(check(&mut s, "2026-11-05T12:00:00"), "");
+}
+
+#[test]
+fn upgrade_populated_v1_and_restore_old_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("old.db");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("001.sql")).unwrap();
+    old.execute("INSERT INTO tasks(id,section,title,status,status_changed_at,sort_order,created_at,updated_at)
+    VALUES(?1,'general','Legacy','open',?2,1,?2,?2)",rusqlite::params![uuid(),now()]).unwrap();
+    let mut backup = serde_json::to_value(db::load(&old).unwrap()).unwrap();
+    for key in ["due_date", "due_time", "tags", "jira_json"] {
+        backup["tasks"][0].as_object_mut().unwrap().remove(key);
+    }
+    drop(old);
+    let db = db::open(&path).unwrap();
+    let loaded = db::load(&db).unwrap();
+    assert_eq!(loaded, serde_json::from_value(backup).unwrap());
+    assert_eq!(db::search(&db, "Legacy").unwrap().len(), 1);
+}
+
+#[test]
+fn preserves_v1_data_and_makes_one_restorable_backup() -> Result<()> {
+    use rusqlite::params;
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("mintnotes.db");
+    let dir = tmp.path().join("backups");
+    let old = Connection::open(&path)?;
+    old.execute_batch(include_str!("001.sql"))?;
+    let (general, coding, round, stamp) = (uuid(), uuid(), uuid(), now());
+    old.execute(
+        "UPDATE app_settings SET value = json_quote('light') WHERE key = 'theme'",
+        [],
+    )?;
+    old.execute(
+        r#"INSERT INTO tasks(id,section,title,description_md,status,status_changed_at,sort_order,created_at,updated_at,recur_rule_json,next_due)
+           VALUES(?1,'general','Weekly notes','**Café**','open',?2,1,?2,?2,'{"freq":"daily"}','2026-05-01')"#,
+        params![general, stamp],
+    )?;
+    old.execute(
+        "INSERT INTO tasks(id,section,title,status,status_changed_at,sort_order,created_at,updated_at,repo)
+         VALUES(?1,'coding','Review changes','in_pr_review',?2,2,?2,?2,'owner/repo')",
+        params![coding, stamp],
+    )?;
+    old.execute(
+        "INSERT INTO subtasks(id,task_id,title,sort_order,created_at,updated_at)
+         VALUES(?1,?2,'Check notes',1,?3,?3)",
+        params![uuid(), general, stamp],
+    )?;
+    old.execute(
+        "INSERT INTO review_rounds VALUES(?1,?2,1,'Alex','Review summary',?3)",
+        params![round, coding, stamp],
+    )?;
+    old.execute(
+        "INSERT INTO review_comments(id,round_id,task_id,title,body,dedupe_hash,created_at,updated_at)
+         VALUES(?1,?2,?3,'Tests','Add a regression test','abc',?4,?4)",
+        params![uuid(), round, coding, stamp],
+    )?;
+    let before = db::load(&old)?;
+    drop(old);
+    for _ in 0..2 {
+        let upgraded = db::open(&path)?;
+        assert_eq!(db::load(&upgraded)?, before);
+        let files = backup::list(&dir)?;
+        assert_eq!(files.len(), 1);
+        let name = files[0]["name"].as_str().unwrap();
+        assert!(name.starts_with("mintnotes-pre-upgrade-v1-"));
+        let copy: Data = serde_json::from_slice(&std::fs::read(dir.join(name))?)?;
+        copy.validate()?;
+        assert_eq!(copy, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_upgrade_backup_leaves_v1_database_intact() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("mintnotes.db");
+    let old = Connection::open(&path)?;
+    old.execute_batch(include_str!("001.sql"))?;
+    old.execute(
+        "INSERT INTO tasks(id,section,title,status,status_changed_at,sort_order,created_at,updated_at)
+         VALUES(?1,'general','Keep me','open',?2,1,?2,?2)",
+        rusqlite::params![uuid(),now()],
+    )?;
+    let before = db::load(&old)?;
+    drop(old);
+    std::fs::write(tmp.path().join("backups"), b"blocking file")?;
+    assert!(db::open(&path).is_err());
+    let db = Connection::open(&path)?;
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
+        1
+    );
+    assert_eq!(db::load(&db)?, before);
+    Ok(())
+}
+
+#[test]
+fn folded_search_filters_and_typos() {
+    let (_tmp, mut s) = setup();
+    let id = add(&mut s, "general", "important");
+    run(&mut s,json!({"kind":"edit","id":id,"title":"Änderung Größe Straße","tags":"Büro, Köln","due_date":today(),"schedule":true})).unwrap();
+    for q in [
+        "aenderung",
+        "groesse",
+        "straße",
+        "strasse",
+        "BUERO",
+        "koeln",
+        "nderu",
+        "strase",
+        "aenderugn",
+        "in:general prio:high due:today status:open",
+        "due:today strasse",
+    ] {
+        assert!(!db::search(&s.db, q).unwrap().is_empty(), "{q}");
+    }
+    for q in [
+        "in:archive",
+        "in:coding",
+        "has:comment",
+        "has:subtask",
+        "is:recurring",
+        "prio:blocker",
+    ] {
+        assert!(db::search(&s.db, q).unwrap().is_empty(), "{q}");
+    }
+    run(&mut s, json!({"kind":"status","id":id,"status":"done"})).unwrap();
+    assert!(
+        db::search(&s.db, "in:archive groesse").unwrap()[0]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("Größe")
+    );
+}
+
+#[test]
+fn jira_import_is_atomic_nested_searchable_and_undoable() {
+    let (_tmp, mut s) = setup();
+    let start = add(&mut s, "general", "normal");
+    let mut action = json!({"kind":"create","section":"general","title":"Story","description_md":"Spec","priority":"important","attach":start,
+    "jira":{"metadata":{"key":"DEV-20","priority":"High","type":"Story","status":"In progress","assignee":"Lena","sprint":"Winter","labels":"demo","criteria":"validation","linked":"DEV-99","completion":"","children":"","extra":"",
+    "attachments":[{"name":"Titlis","date":"Nov. 03, 2026","author":"Ada"}],
+    "comments":[{"author":"Lukas Giger","date":"vor 2 Monaten","body":"Tested on commit 568ec8f"}]},
+    "status":"in_progress","steps":[{"origin":"Description","title":"Dialog","parent":null,"priority":"important","status":"open"},{"origin":"Description","title":"Capacity","parent":7,"priority":"important","status":"open"}]}});
+    assert!(run(&mut s, action.clone()).is_err());
+    assert!(db::search(&s.db, "Titlis").unwrap().is_empty());
+    action["jira"]["steps"][1]["parent"] = json!(0);
+    let d = run(&mut s, action).unwrap();
+    assert_eq!(d.subtasks[1].parent_id.as_ref(), Some(&d.subtasks[0].id));
+    assert_eq!(d.tasks[1].depends_on_id.as_ref(), Some(&start));
+    assert_eq!(d.tasks[0].priority, "important");
+    assert_eq!(db::load(&s.db).unwrap(), d);
+    for (q, kind) in [
+        ("DEV-99", "jira"),
+        ("Titlis", "attachment"),
+        ("has:comment 568ec8f", "jira_comment"),
+        ("Lukas Giger", "jira_comment"),
+        ("has:subtask Capacity", "subtask"),
+    ] {
+        assert_eq!(db::search(&s.db, q).unwrap()[0]["entity_type"], kind);
+    }
+    run(
+        &mut s,
+        json!({"kind":"sub","id":d.tasks[1].id,"sub":d.subtasks[0].id,"remove":true}),
+    )
+    .unwrap();
+    assert!(db::load(&s.db).unwrap().subtasks[0].parent_id.is_none());
+    assert_eq!(s.undo().unwrap(), d);
+    assert_eq!(s.undo().unwrap().tasks.len(), 1);
+    assert!(db::search(&s.db, "Titlis").unwrap().is_empty());
+}
+
+#[test]
+fn reminders_batch_missed_items_and_retry_failed_submissions() {
+    let (_tmp, mut s) = setup();
+    for (key, value) in [
+        ("lead", json!(60)),
+        ("digest", json!("10:30")),
+        ("toasts", json!(false)),
+    ] {
+        run(&mut s, json!({"kind":"setting","key":key,"value":value})).unwrap();
+    }
+    for (name, time) in [
+        ("Timed", Some("11:30")),
+        ("Untimed", None),
+        ("Completed", None),
+        ("Trashed", None),
+    ] {
+        let d=run(&mut s,json!({"kind":"create","section":"general","priority":"normal","title":name,"description_md":"","due_date":"2026-12-14","due_time":time})).unwrap();
+        let id = &d.tasks.last().unwrap().id;
+        if name == "Completed" {
+            run(&mut s, json!({"kind":"status","id":id,"status":"done"})).unwrap();
+        }
+        if name == "Trashed" {
+            run(&mut s, json!({"kind":"trash","id":id})).unwrap();
+        }
+    }
+    reminders::check(&mut s.db, "2026-12-14T10:29:59".parse().unwrap(), |_, _| {
+        panic!("too early")
+    })
+    .unwrap();
+    let at = "2026-12-14T10:30:00".parse().unwrap();
+    assert!(reminders::check(&mut s.db, at, |_, _| anyhow::bail!("offline")).is_err());
+    let mut count = 0;
+    reminders::check(&mut s.db, at, |body, toasts| {
+        count += 1;
+        assert!(!toasts);
+        assert!(body.contains("Timed") && body.contains("Untimed"));
+        assert_eq!(body.lines().count(), 2);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(count, 1);
+    reminders::check(&mut s.db, at, |_, _| panic!("duplicate")).unwrap();
+}

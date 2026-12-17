@@ -6,7 +6,16 @@ use std::{fs, path::Path};
 
 pub fn write(path: &Path, d: &Data) -> Result<()> {
     let temp = path.with_extension(format!("{}.tmp", uuid()));
-    fs::write(&temp, serde_json::to_vec_pretty(d)?)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = std::io::BufWriter::new(options.open(&temp)?);
+    serde_json::to_writer_pretty(&mut file, d)?;
+    file.into_inner()?.sync_all()?;
     fs::rename(temp, path)?;
     Ok(())
 }
@@ -99,9 +108,27 @@ pub fn markdown(d: &Data) -> String {
             t.done_date
                 .as_deref()
                 .or(t.next_due.as_deref())
+                .or(t.due_date.as_deref())
                 .unwrap_or(&t.created_at),
             t.description_md
         );
+        if let Some(time) = &t.due_time {
+            out += &format!("\nDue time {time}\n");
+        }
+        if let Some(tags) = &t.tags {
+            out += &format!("\nTags · {tags}\n");
+        }
+        if let Some(raw) = &t.jira_json {
+            if let Ok(jira) = serde_json::from_str::<crate::jira::Jira>(raw) {
+                out += &format!("\n#### Jira\n\n{}\n", jira.details());
+                for a in jira.attachments {
+                    out += &format!("- {} · {} · {}\n", a.name, a.date, a.author);
+                }
+                for c in jira.comments {
+                    out += &format!("\n**{}** · {}\n\n{}\n", c.author, c.date, c.body);
+                }
+            }
+        }
         for s in d.subtasks.iter().filter(|s| s.task_id == t.id) {
             out += &format!(
                 "- [{}] {} ({})\n",

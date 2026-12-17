@@ -1,3 +1,4 @@
+import { NotificationSettings } from "./NotificationSettings";
 import { useState, useEffect } from "react";
 import {
   Download,
@@ -61,15 +62,16 @@ export function SettingsView() {
         <div className="row wrap">
           <strong>Theme</strong>
           <div className="seg end">
-            {["dark", "light"].map((value) => (
+            {["system", "light", "dark"].map((value) => (
               <button
+                aria-pressed={s.theme === value}
                 className={s.theme === value ? "selected" : ""}
                 key={value}
                 onClick={() =>
                   change({ kind: "setting", key: "theme", value }, "")
                 }
               >
-                Mint-Y-{titleCase(value)}
+                {titleCase(value)}
               </button>
             ))}
           </div>
@@ -94,6 +96,7 @@ export function SettingsView() {
           </div>
         </div>
       </section>
+      <NotificationSettings />
       <h3>Coding</h3>
       <section className="panel row">
         <strong>Highlight stale reviews after</strong>

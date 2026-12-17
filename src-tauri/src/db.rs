@@ -1,28 +1,56 @@
 use crate::models::*;
-use anyhow::Result;
+pub use crate::search::search;
+use anyhow::{Context, Result};
 use rusqlite::{params, Connection, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
-use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
 
+const SCHEMA_VERSION: i32 = 4;
+
 pub fn open(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(path)?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
-    let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    // Take the write lock before checking the version so concurrent launches
+    // cannot both try to upgrade the same database.
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     anyhow::ensure!(
-        version <= 1,
+        version <= SCHEMA_VERSION,
         "Database created by a newer MintNotes version"
     );
-    let tx = db.transaction()?;
+    if version > 0 && version < SCHEMA_VERSION {
+        // Use the normal restore format, independent of daily backup rotation.
+        let before = load(&tx)?;
+        before.validate()?;
+        let dir = path.with_file_name("backups");
+        std::fs::create_dir_all(&dir)?;
+        let name = format!(
+            "mintnotes-pre-upgrade-v{version}-{}.json",
+            chrono::Utc::now().format("%Y%m%d-%H%M%S-%f")
+        );
+        crate::backup::write(&dir.join(name), &before)
+            .context("Cannot save pre-upgrade backup, database unchanged")?;
+    }
     if version == 0 {
         tx.execute_batch(include_str!("001.sql"))?;
     }
+    if version < 2 {
+        tx.execute_batch(include_str!("002.sql"))?;
+    }
+    if version < 3 {
+        tx.execute_batch(include_str!("003.sql"))?;
+    }
+    if version < 4 {
+        tx.execute_batch(include_str!("004.sql"))?;
+    }
     let data = load(&tx)?;
     data.validate()?;
-    rebuild_search_index(&tx, &data)?;
+    if version < SCHEMA_VERSION {
+        rebuild_search_index(&tx, &data)?;
+    }
     tx.commit()?;
     Ok(db)
 }
@@ -139,7 +167,10 @@ pub fn save(tx: &Transaction, old: &Data, new: &Data, full: bool) -> Result<()> 
         rebuild_search_index(tx, new)?
     } else {
         for id in dirty {
-            reindex_task(tx, new, &id)?;
+            tx.execute("DELETE FROM search_index WHERE task_id=?1", [&id])?;
+            if let Ok(task) = new.task(&id) {
+                index_task(tx, new, task)?;
+            }
         }
     }
     Ok(())
@@ -147,37 +178,18 @@ pub fn save(tx: &Transaction, old: &Data, new: &Data, full: bool) -> Result<()> 
 fn rebuild_search_index(tx: &Transaction, data: &Data) -> Result<()> {
     tx.execute("DELETE FROM search_index", [])?;
     for t in &data.tasks {
-        reindex_task(tx, data, &t.id)?;
+        index_task(tx, data, t)?;
     }
     Ok(())
 }
-fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
-    tx.execute("DELETE FROM search_index WHERE task_id=?1", [id])?;
-    let Ok(t) = data.task(id) else { return Ok(()) };
-    let date = t
-        .deleted_at
-        .as_ref()
-        .map(|v| v.chars().take(10).collect::<String>())
-        .or_else(|| t.done_date.clone())
-        .unwrap_or_else(|| t.created_at.chars().take(10).collect());
+fn index_task(tx: &Transaction, data: &Data, t: &Task) -> Result<()> {
+    let id = t.id.as_str();
     let add =
         |kind: &str, key: &str, reviewer: Option<&str>, label: &str, content: &str| -> Result<()> {
             if !content.trim().is_empty() {
                 tx.execute(
-                    "INSERT INTO search_index VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                    params![
-                        id,
-                        kind,
-                        key,
-                        t.section,
-                        t.scope(),
-                        t.priority,
-                        t.repo,
-                        reviewer,
-                        date,
-                        label,
-                        content
-                    ],
+                    "INSERT INTO search_index VALUES(?,?,?,?,?,?,?)",
+                    params![id, kind, key, t.scope(), reviewer, label, content],
                 )?;
             }
             Ok(())
@@ -191,11 +203,57 @@ fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
         } else {
             "Task"
         },
-        &format!("{} {}", t.title, t.repo.as_deref().unwrap_or_default()),
+        &[
+            &t.title,
+            t.repo.as_deref().unwrap_or_default(),
+            t.tags.as_deref().unwrap_or_default(),
+            &t.priority,
+            &t.status,
+            t.status_note.as_deref().unwrap_or_default(),
+            t.next_due
+                .as_deref()
+                .or(t.due_date.as_deref())
+                .unwrap_or_default(),
+            t.due_time.as_deref().unwrap_or_default(),
+        ]
+        .join(" "),
     )?;
     add("note", id, None, "Note", &t.description_md)?;
+    if let Some(raw) = &t.jira_json {
+        let jira: crate::jira::Jira = serde_json::from_str(raw)?;
+        add("jira", &format!("jira-{id}"), None, "Jira", &jira.details())?;
+        for (i, a) in jira.attachments.iter().enumerate() {
+            add(
+                "attachment",
+                &format!("attachment-{id}-{i}"),
+                None,
+                "Attachment",
+                &format!("{} {} {}", a.name, a.date, a.author),
+            )?;
+        }
+        for (i, c) in jira.comments.iter().enumerate() {
+            add(
+                "jira_comment",
+                &format!("comment-{id}-{i}"),
+                Some(&c.author),
+                "Jira comment",
+                &format!("{} {} {}", c.author, c.date, c.body),
+            )?;
+        }
+    }
     for s in data.subtasks.iter().filter(|s| s.task_id == id) {
-        add("subtask", &s.id, None, "Subtask", &s.title)?;
+        add(
+            "subtask",
+            &s.id,
+            None,
+            "Subtask",
+            &[
+                s.title.as_str(),
+                &s.status,
+                s.priority.as_deref().unwrap_or_default(),
+            ]
+            .join(" "),
+        )?;
     }
     for r in data.review_rounds.iter().filter(|r| r.task_id == id) {
         if !r.summary_body.is_empty() {
@@ -221,6 +279,7 @@ fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
         let body = [
             &c.title,
             &c.body,
+            &c.status,
             &c.file_path,
             c.reviewer.as_deref().unwrap_or_default(),
             c.suggestion_arrow.as_deref().unwrap_or_default(),
@@ -248,23 +307,4 @@ fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
         )?;
     }
     Ok(())
-}
-pub fn search(db: &Connection, query: &str) -> Result<Vec<Value>> {
-    let expr = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .take(32)
-        .map(|s| format!("\"{s}\"*"))
-        .collect::<Vec<_>>()
-        .join(" AND ");
-    if expr.is_empty() {
-        return Ok(vec![]);
-    }
-    let mut q=db.prepare("SELECT task_id, entity_type, entity_id, label, reviewer,
-        snippet(search_index,10,char(1),char(2),'…',24),
-        CASE WHEN scope='upcoming' AND (SELECT next_due FROM tasks WHERE id=search_index.task_id)<=?2
-        THEN 'active' ELSE scope END
-        FROM search_index WHERE search_index MATCH ?1 ORDER BY rank")?;
-    let matches=q.query_map([expr,today()],|r|Ok(json!({"task_id":r.get::<_,String>(0)?,"entity_type":r.get::<_,String>(1)?,"entity_id":r.get::<_,String>(2)?,"label":r.get::<_,String>(3)?,"reviewer":r.get::<_,Opt>(4)?,"snippet":r.get::<_,String>(5)?,"scope":r.get::<_,String>(6)?})))?;
-    Ok(matches.collect::<rusqlite::Result<_>>()?)
 }

@@ -1,4 +1,4 @@
-import { Columns3, List, Plus, Search } from "lucide-react";
+import { FileInput, Columns3, List, Plus, Search } from "lucide-react";
 import { useApp } from "../../lib/context";
 import { titleCase } from "../../lib/types";
 export function TopBar({
@@ -33,14 +33,25 @@ export function TopBar({
       )}
       <button className="search end" onClick={() => modal({ type: "palette" })}>
         <Search />
-        Search <kbd>Ctrl+K</kbd>
+        Search… <kbd>Ctrl+K</kbd>
       </button>
+      {(view === "general" || view === "coding") && (
+        <button
+          className="import-jira"
+          title="Import Jira Story"
+          aria-label="Import Jira Story"
+          onClick={() => modal({ type: "jira" })}
+        >
+          <FileInput />
+          <span>Import Jira Story</span>
+        </button>
+      )}
       <button
-        className="primary"
+        className="primary new-task"
         onClick={() =>
           modal({
             type: "create",
-            section: view === "coding" ? "coding" : "general",
+            section: view === "general" || view === "coding" ? view : undefined,
           })
         }
       >
