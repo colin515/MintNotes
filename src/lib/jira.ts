@@ -130,6 +130,21 @@ export function parseJira(input: string): Story {
       continue;
     }
     if (empty(line)) continue;
+    if (
+      field === "children" &&
+      /^(?:Vorgang|Issue|Work item|Summary|Key|Status|Priority|Priorität|Typ|Type|Assignee|Zugewiesene Person)$/i.test(
+        line,
+      )
+    )
+      continue;
+    if (
+      (field === "description" || field === "criteria") &&
+      /^\s*[-*•]\s+/.test(raw) &&
+      !prompt.test(line.replace(/^[-*•]\s+/, ""))
+    ) {
+      blocks[field].push(raw);
+      continue;
+    }
     if (prompt.test(line)) {
       field = "details";
       preamble = false;
@@ -148,6 +163,14 @@ export function parseJira(input: string): Story {
     for (const { key, pattern } of headings) {
       const m = label.match(pattern);
       if (!m) continue;
+      if (
+        preamble &&
+        !story.title &&
+        key === "sprint" &&
+        /^sprint\s+[^:]/i.test(label) &&
+        !/^sprint\s+\d+$/i.test(label)
+      )
+        continue;
       const rest = m[1];
       const prefix = label.slice(0, label.length - rest.length);
       if (rest && !/[:：]\s*$/.test(prefix)) {
@@ -184,10 +207,6 @@ export function parseJira(input: string): Story {
         story.completion = line;
         continue;
       }
-      if (
-        /^(?:Vorgang|Issue|Work item|Summary|Key|Status|Priority)$/i.test(line)
-      )
-        continue;
     }
     if (preamble) {
       const key = line.match(issue)?.[1];
@@ -260,7 +279,7 @@ export function suggest(story: Story, enabled: readonly Group[] = groups) {
       fenced = false;
     const lines = text.split("\n").filter((l) => !empty(l));
     for (let i = 0; i < lines.length; i++) {
-      let line = lines[i].replace(/\t/g, "  ");
+      const line = lines[i].replace(/\t/g, "  ");
       if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
       if (fenced) continue;
       const marker = line.match(/^\s*(?:[-*•☐]|\d+[.)])\s+/);
@@ -294,6 +313,15 @@ export function suggest(story: Story, enabled: readonly Group[] = groups) {
         !issue.test(lines[i + 1].trim())
       )
         title += " " + lines[++i].trim();
+      if (origin === "Jira sub-tasks" && issue.test(title)) {
+        while (
+          i + 1 < lines.length &&
+          /^(?:Done|Erledigt|Open|Offen|To Do|In Progress|In Arbeit|High|Medium|Low|Highest|Lowest|Hoch|Niedrig|Normal|Blocker)$/i.test(
+            lines[i + 1].trim(),
+          )
+        )
+          title += " · " + lines[++i].trim();
+      }
       while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
       const parent = stack.at(-1)?.index ?? null;
       stack.push({ indent, index: steps.length });

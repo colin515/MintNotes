@@ -104,7 +104,7 @@ fn undo(s: Shared) -> Result<Data, String> {
     call(s, Store::undo)
 }
 #[tauri::command]
-fn search(s: Shared, query: String) -> Result<Vec<Value>, String> {
+async fn search(s: Shared<'_>, query: String) -> Result<Vec<Value>, String> {
     call(s, |s| db::search(&s.db, &query))
 }
 #[tauri::command]

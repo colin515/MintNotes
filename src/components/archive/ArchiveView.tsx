@@ -33,6 +33,9 @@ const tabs = [
 ];
 const types: Record<string, string> = {
   task: "Tasks",
+  jira: "Jira",
+  jira_comment: "Jira",
+  attachment: "Jira",
   note: "Notes",
   subtask: "Subtasks",
   review_summary: "PR Comments",
@@ -100,6 +103,7 @@ export function ArchiveView() {
         )
         .map((hit) => ({ t, hit }));
     if (
+      (type === "Jira" && !t.jira_json) ||
       (type === "Notes" && !t.description_md) ||
       (type === "Subtasks" && !data.subtasks.some((s) => s.task_id === t.id)) ||
       (type === "PR Comments" && !reviewers.some((r) => r.task_id === t.id)) ||
@@ -115,11 +119,11 @@ export function ArchiveView() {
   });
   return (
     <div className="stack">
-      <div className="row wrap tabs">
+      <div className="row wrap tabs seg">
         {tabs.map((v, i) => (
           <button
             key={v}
-            className={tab === i ? "active" : "quiet"}
+            className={tab === i ? "selected" : ""}
             onClick={() => select(i)}
           >
             {v}

@@ -305,7 +305,7 @@ export function ImportJiraModal() {
           );
         })}
       </div>
-      {story.extra !== "" && area("extra", "Other pasted text")}
+      {area("extra", "Other pasted text")}
       <div className="panel stack">
         <h3>Suggested subtasks · {steps.length}</h3>
         <div className="row wrap">

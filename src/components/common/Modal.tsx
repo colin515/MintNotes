@@ -34,17 +34,20 @@ export function Modal({
         onKeyDown={(e) => {
           if (e.key !== "Tab") return;
           const items = box.current!.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),input,textarea,[tabindex="0"]',
+            'button:not(:disabled),input:not(:disabled),textarea,summary,[tabindex="0"]',
           );
-          if (e.shiftKey && document.activeElement === items[0]) {
+          const visible = Array.from(items).filter(
+            (item) => item.getClientRects().length,
+          );
+          if (e.shiftKey && document.activeElement === visible[0]) {
             e.preventDefault();
-            items[items.length - 1]?.focus();
+            visible[visible.length - 1]?.focus();
           } else if (
             !e.shiftKey &&
-            document.activeElement === items[items.length - 1]
+            document.activeElement === visible[visible.length - 1]
           ) {
             e.preventDefault();
-            items[0]?.focus();
+            visible[0]?.focus();
           }
         }}
       >

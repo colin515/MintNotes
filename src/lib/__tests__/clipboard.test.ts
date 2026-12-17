@@ -88,3 +88,14 @@ it.each([
   });
   expect(threads[0].body).toContain("Use a label");
 });
+
+it("keeps code and ordinary sentences out of header detection", () => {
+  const code = "```ts\n@other\nResolved\nSuggested change\n-> keep this\n```";
+  const { threads } = parsePrComments(
+    "app.ts:8\n@dev\nPlease fix this today\n" + code,
+  );
+  expect(threads[0].body).toBe("Please fix this today\n" + code);
+  expect(threads[0].githubStatusHint).toBeNull();
+  expect(threads[0].reviewer).toBe("@dev");
+  expect(threads[0].suggestedChanges).toHaveLength(0);
+});

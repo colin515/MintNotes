@@ -34,7 +34,13 @@ export function authorLine(text: string) {
     /^(@?[\p{L}\w.'-]+(?: +[\p{L}\w.'-]+){0,4})\s+(\d{1,2}:\d\d(?:\s*[ap]m)?)$/iu,
   );
   if (slack) return { author: slack[1], date: slack[2] };
-  if (timestamp.test(line)) return;
+  if (
+    timestamp.test(line) ||
+    /^(?:please|bitte|fix|add|remove|check|tested|test|works|we|i|ich|wir)\b/i.test(
+      line,
+    )
+  )
+    return;
   const m = line.match(byline);
   if (!m) return;
   const author = m[1]

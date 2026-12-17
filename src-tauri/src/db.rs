@@ -31,7 +31,9 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     let data = load(&tx)?;
     data.validate()?;
-    rebuild_search_index(&tx, &data)?;
+    if version < 4 {
+        rebuild_search_index(&tx, &data)?;
+    }
     tx.commit()?;
     Ok(db)
 }
@@ -148,7 +150,10 @@ pub fn save(tx: &Transaction, old: &Data, new: &Data, full: bool) -> Result<()> 
         rebuild_search_index(tx, new)?
     } else {
         for id in dirty {
-            reindex_task(tx, new, &id)?;
+            tx.execute("DELETE FROM search_index WHERE task_id=?1", [&id])?;
+            if let Ok(task) = new.task(&id) {
+                index_task(tx, new, task)?;
+            }
         }
     }
     Ok(())
@@ -156,13 +161,12 @@ pub fn save(tx: &Transaction, old: &Data, new: &Data, full: bool) -> Result<()> 
 fn rebuild_search_index(tx: &Transaction, data: &Data) -> Result<()> {
     tx.execute("DELETE FROM search_index", [])?;
     for t in &data.tasks {
-        reindex_task(tx, data, &t.id)?;
+        index_task(tx, data, t)?;
     }
     Ok(())
 }
-fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
-    tx.execute("DELETE FROM search_index WHERE task_id=?1", [id])?;
-    let Ok(t) = data.task(id) else { return Ok(()) };
+fn index_task(tx: &Transaction, data: &Data, t: &Task) -> Result<()> {
+    let id = t.id.as_str();
     let add =
         |kind: &str, key: &str, reviewer: Option<&str>, label: &str, content: &str| -> Result<()> {
             if !content.trim().is_empty() {

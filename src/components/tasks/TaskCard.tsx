@@ -38,7 +38,7 @@ export function Status({ t }: { t: Task }) {
   );
 }
 export function Metadata({ t }: { t: Task }) {
-  const { data, modal, today } = useApp();
+  const { data, modal, today, view } = useApp();
   const subs = data.subtasks.filter((s) => s.task_id === t.id),
     done = subs.filter((s) => s.status === "done").length;
   const age = Math.max(
@@ -54,7 +54,7 @@ export function Metadata({ t }: { t: Task }) {
         </span>
       )}
       {t.tags && <span className="badge">{t.tags}</span>}
-      {t.due_date && (
+      {view !== "upcoming" && t.due_date && (
         <span className={"badge " + (t.due_date < today ? "late" : "")}>
           <Clock3 size={12} />
           {t.due_date === today ? "Today" : t.due_date}

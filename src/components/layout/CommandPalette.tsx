@@ -24,7 +24,7 @@ export function CommandPalette() {
   const [q, set] = useState(""),
     [idx, choose] = useState(0),
     input = useRef<HTMLInputElement>(null),
-    hits = useSearch(q).sort(
+    hits = [...useSearch(q)].sort(
       (a, b) => Number(archived(a.scope)) - Number(archived(b.scope)),
     ),
     list = useRef<HTMLDivElement>(null);
@@ -133,7 +133,7 @@ export function CommandPalette() {
           }}
         />
       </label>
-      <div className="row wrap filters">
+      <div className="row wrap filters search-filters">
         {filters.map((f) => (
           <button
             key={f}
@@ -151,6 +151,7 @@ export function CommandPalette() {
           const archive = hit && archived(hit.scope);
           return (
             <button
+              aria-current={idx === i}
               key={i}
               className={idx === i ? "active" : ""}
               onClick={() => select(i)}
@@ -162,7 +163,7 @@ export function CommandPalette() {
                   <>
                     <small>
                       {" "}
-                      · {archive ? "Archive / " : ""}
+                      · {archive && hit.scope !== "archive" ? "Archive / " : ""}
                       {titleCase(hit.scope)} · {hit.label}
                       {hit.reviewer && " · " + hit.reviewer}
                     </small>

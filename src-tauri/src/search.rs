@@ -2,6 +2,7 @@ use crate::models::{today, Opt};
 use anyhow::Result;
 use rusqlite::{params_from_iter, Connection};
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 fn fold(text: &str) -> String {
@@ -51,9 +52,9 @@ fn expression(db: &Connection, words: &[String]) -> Result<String> {
                 continue;
             }
             let term = if raw.is_ascii() {
-                raw.to_owned()
+                Cow::Borrowed(raw)
             } else {
-                fold(raw)
+                Cow::Owned(fold(raw))
             };
             for (word, options) in words.iter().zip(&mut choices) {
                 if raw.starts_with(word) {
@@ -97,22 +98,39 @@ pub fn search(db: &Connection, query: &str) -> Result<Vec<Value>> {
     // Only fixed SQL fragments are interpolated. Filter values are bound.
     for token in query.to_lowercase().split_whitespace().take(64) {
         let (key, value) = token.split_once(':').unwrap_or(("", ""));
-        let condition=match (key,value) {
-            ("in","archive")=>"s.scope IN ('archive','recurring_log','trash')",
-            ("in","general"|"coding")=>{values.push(value.to_owned());"t.section=?"},
-            ("status",v) if !v.is_empty()=>{values.push(v.replace('-',"_"));"t.status=?"},
-            ("prio",v) if !v.is_empty()=>{values.push(if v=="high"{"important"}else{v}.to_owned());"t.priority=?"},
-            ("has","comment")=>"(EXISTS(SELECT 1 FROM review_comments WHERE task_id=t.id)
-                OR EXISTS(SELECT 1 FROM review_rounds WHERE task_id=t.id AND summary_body!='')
-                OR json_array_length(t.jira_json,'$.comments')>0)",
-            ("has","subtask")=>"EXISTS(SELECT 1 FROM subtasks WHERE task_id=t.id)",
-            ("due","today")=>"coalesce(t.next_due,t.due_date)=?1",
-            ("due","overdue")=>"(coalesce(t.next_due,t.due_date)<?1 OR
-                (coalesce(t.next_due,t.due_date)=?1 AND t.due_time<strftime('%H:%M','now','localtime')))",
-            ("is","recurring")=>"t.recur_rule_json IS NOT NULL",
-            _=>{
-                words.extend(fold(token).split(|c:char|!c.is_alphanumeric()).filter(|s|!s.is_empty()).take(32).map(str::to_owned));
-                continue
+        let condition = match (key, value) {
+            ("in", "archive") => "s.scope IN ('archive','recurring_log','trash')",
+            ("in", "general" | "coding") => {
+                values.push(value.to_owned());
+                "t.section=?"
+            }
+            ("status", v) if !v.is_empty() => {
+                values.push(v.replace('-', "_"));
+                "t.status=?"
+            }
+            ("prio", v) if !v.is_empty() => {
+                values.push(if v == "high" { "important" } else { v }.to_owned());
+                "t.priority=?"
+            }
+            ("has", "comment") =>
+                "(EXISTS(SELECT 1 FROM review_comments WHERE task_id=t.id)
+                  OR EXISTS(SELECT 1 FROM review_rounds WHERE task_id=t.id AND summary_body!='')
+                  OR json_array_length(t.jira_json,'$.comments')>0)",
+            ("has", "subtask") => "EXISTS(SELECT 1 FROM subtasks WHERE task_id=t.id)",
+            ("due", "today") => "coalesce(t.next_due,t.due_date)=?1",
+            ("due", "overdue") =>
+                "(coalesce(t.next_due,t.due_date)<?1 OR
+                  (coalesce(t.next_due,t.due_date)=?1 AND t.due_time<strftime('%H:%M','now','localtime')))",
+            ("is", "recurring") => "t.recur_rule_json IS NOT NULL",
+            _ => {
+                words.extend(
+                    fold(token)
+                        .split(|c: char| !c.is_alphanumeric())
+                        .filter(|s| !s.is_empty())
+                        .take(32)
+                        .map(str::to_owned),
+                );
+                continue;
             }
         };
         conditions.push(condition);
@@ -137,10 +155,16 @@ pub fn search(db: &Connection, query: &str) -> Result<Vec<Value>> {
         conditions.join(" AND ")
     );
     let mut q = db.prepare(&sql)?;
-    let matches=q.query_map(params_from_iter(values),|r|Ok(json!({
-        "task_id":r.get::<_,String>(0)?,"entity_type":r.get::<_,String>(1)?,
-        "entity_id":r.get::<_,String>(2)?,"label":r.get::<_,String>(3)?,
-        "reviewer":r.get::<_,Opt>(4)?,"snippet":r.get::<_,String>(5)?,"scope":r.get::<_,String>(6)?
-    })))?;
+    let matches = q.query_map(params_from_iter(values), |r| {
+        Ok(json!({
+            "task_id": r.get::<_, String>(0)?,
+            "entity_type": r.get::<_, String>(1)?,
+            "entity_id": r.get::<_, String>(2)?,
+            "label": r.get::<_, String>(3)?,
+            "reviewer": r.get::<_, Opt>(4)?,
+            "snippet": r.get::<_, String>(5)?,
+            "scope": r.get::<_, String>(6)?
+        }))
+    })?;
     Ok(matches.collect::<rusqlite::Result<_>>()?)
 }

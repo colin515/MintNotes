@@ -66,9 +66,16 @@ pub fn check(
     let digest = parse_time(&prefs.digest)?;
     let mut items = vec![];
     {
-        let mut q=tx.prepare("SELECT id,title,coalesce(next_due,due_date),due_time FROM tasks
-          WHERE completed_at IS NULL AND deleted_at IS NULL AND coalesce(next_due,due_date) IS NOT NULL
-          ORDER BY coalesce(next_due,due_date),due_time")?;
+        let mut q = tx.prepare(
+            "SELECT id,title,coalesce(next_due,due_date),due_time FROM tasks
+             WHERE completed_at IS NULL AND deleted_at IS NULL
+               AND coalesce(next_due,due_date) IS NOT NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM reminder_log WHERE task_id=tasks.id
+                 AND occurrence=coalesce(next_due,due_date)||'T'||coalesce(due_time,'')
+               )
+             ORDER BY coalesce(next_due,due_date),due_time",
+        )?;
         let mut rows = q.query([])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;

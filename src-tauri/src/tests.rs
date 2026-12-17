@@ -217,11 +217,14 @@ fn upgrade_populated_v1_and_restore_old_json() {
     old.execute_batch(include_str!("001.sql")).unwrap();
     old.execute("INSERT INTO tasks(id,section,title,status,status_changed_at,sort_order,created_at,updated_at)
     VALUES(?1,'general','Legacy','open',?2,1,?2,?2)",rusqlite::params![uuid(),now()]).unwrap();
-    let backup = serde_json::to_string(&db::load(&old).unwrap()).unwrap();
+    let mut backup = serde_json::to_value(db::load(&old).unwrap()).unwrap();
+    for key in ["due_date", "due_time", "tags", "jira_json"] {
+        backup["tasks"][0].as_object_mut().unwrap().remove(key);
+    }
     drop(old);
     let db = db::open(&path).unwrap();
     let loaded = db::load(&db).unwrap();
-    assert_eq!(loaded, serde_json::from_str(&backup).unwrap());
+    assert_eq!(loaded, serde_json::from_value(backup).unwrap());
     assert_eq!(db::search(&db, "Legacy").unwrap().len(), 1);
 }
 
@@ -299,4 +302,48 @@ fn jira_import_is_atomic_nested_searchable_and_undoable() {
     assert_eq!(s.undo().unwrap(), d);
     assert_eq!(s.undo().unwrap().tasks.len(), 1);
     assert!(db::search(&s.db, "Titlis").unwrap().is_empty());
+}
+
+#[test]
+fn reminders_batch_missed_items_and_retry_failed_submissions() {
+    let (_tmp, mut s) = setup();
+    for (key, value) in [
+        ("lead", json!(60)),
+        ("digest", json!("10:30")),
+        ("toasts", json!(false)),
+    ] {
+        run(&mut s, json!({"kind":"setting","key":key,"value":value})).unwrap();
+    }
+    for (name, time) in [
+        ("Timed", Some("11:30")),
+        ("Untimed", None),
+        ("Completed", None),
+        ("Trashed", None),
+    ] {
+        let d=run(&mut s,json!({"kind":"create","section":"general","priority":"normal","title":name,"description_md":"","due_date":"2026-12-14","due_time":time})).unwrap();
+        let id = &d.tasks.last().unwrap().id;
+        if name == "Completed" {
+            run(&mut s, json!({"kind":"status","id":id,"status":"done"})).unwrap();
+        }
+        if name == "Trashed" {
+            run(&mut s, json!({"kind":"trash","id":id})).unwrap();
+        }
+    }
+    reminders::check(&mut s.db, "2026-12-14T10:29:59".parse().unwrap(), |_, _| {
+        panic!("too early")
+    })
+    .unwrap();
+    let at = "2026-12-14T10:30:00".parse().unwrap();
+    assert!(reminders::check(&mut s.db, at, |_, _| anyhow::bail!("offline")).is_err());
+    let mut count = 0;
+    reminders::check(&mut s.db, at, |body, toasts| {
+        count += 1;
+        assert!(!toasts);
+        assert!(body.contains("Timed") && body.contains("Untimed"));
+        assert_eq!(body.lines().count(), 2);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(count, 1);
+    reminders::check(&mut s.db, at, |_, _| panic!("duplicate")).unwrap();
 }

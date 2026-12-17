@@ -59,7 +59,12 @@ const cleanBlock = (lines: string[]) =>
     .replace(/^(?:[ \t]*\n)+/, "")
     .trimEnd();
 function parseBlock(lines: string[]) {
-  const plain = lines.map((l) => l.trim());
+  let inCode = false;
+  const plain = lines.map((l) => {
+    const text = l.trim();
+    if (/^(?:```|~~~)/.test(text)) inCode = !inCode;
+    return inCode ? "" : text;
+  });
   const commentLine = plain.findIndex(
     (l) => commented.test(l) || authorLine(l),
   );
@@ -118,12 +123,18 @@ function parseBlock(lines: string[]) {
   if (byline && !commented.test(plain[commentLine]) && byline.date)
     rest.unshift(byline.date);
 
-  const arrow = rest.find((l) => /^\s*(?:->|→)\s+/.test(l));
+  let arrow: string | undefined;
+  const sections: string[][] = [[]];
+  let code = false;
+  for (const line of rest) {
+    if (/^\s*(?:```|~~~)/.test(line)) code = !code;
+    if (!code && !arrow && /^\s*(?:->|→)\s+/.test(line)) arrow = line;
+    else if (!code && /^Suggested change$/i.test(line.trim()))
+      sections.push([]);
+    else sections.at(-1)!.push(line);
+  }
   const suggestionArrow = arrow?.trim().replace(/^(?:->|→)\s+/, "") ?? null;
-  const [body, ...options] = rest
-    .filter((l) => l !== arrow)
-    .join("\n")
-    .split(/^[ \t]*Suggested change[ \t]*$/gim);
+  const [body, ...options] = sections.map((s) => s.join("\n"));
   const suggestedChanges = options
     .flatMap((v, i) =>
       v
@@ -347,7 +358,8 @@ export function parsePrComments(input: string) {
   const raw = anchors.length ? cleanBlock(intro) : input;
   const github =
     intro.some((l) => handle.test(l.trim())) &&
-    intro.some((l) => role.test(l.trim()));
+    (intro.some((l) => role.test(l.trim())) ||
+      handle.test(intro[0]?.trim() ?? ""));
   const threads: Thread[] = github ? [] : plainThreads(raw);
   const top = github ? parseBlock(intro) : null;
   const summary =

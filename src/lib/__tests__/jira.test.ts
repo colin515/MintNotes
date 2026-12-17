@@ -104,3 +104,16 @@ it("accepts partial pastes with no title, glued fields, stray bullets and placeh
   ).toBe("");
   expect(parseJira("").title).toBe("");
 });
+it("distinguishes headings from spec bullets and column labels", () => {
+  const story = parseJira(
+    "Sprint planning\nDescription\n- Status\n  - Type\nSub-Tasks\nIssue\nSummary\nPriority\nStatus\nMINT-11\nValidate input\nHigh\nDone\nMINT-12 Update form\nIn Progress",
+  );
+  expect(story.title).toBe("Sprint planning");
+  expect(story.description).toBe("- Status\n  - Type");
+  expect(
+    suggest(story, ["Jira sub-tasks"]).map((s) => [s.status, s.priority]),
+  ).toEqual([
+    ["done", "important"],
+    ["in_progress", "normal"],
+  ]);
+});

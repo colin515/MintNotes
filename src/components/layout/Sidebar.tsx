@@ -19,7 +19,8 @@ export function Sidebar() {
     [show, set] = useState(true);
   const slim = data.settings.sidebar_collapsed;
   const counts = { general: 0, coding: 0, upcoming: 0, archive: 0 };
-  for (const t of data.tasks)
+  for (const t of data.tasks) {
+    if (active(t) && t.due_date && t.due_date > today) counts.upcoming++;
     counts[
       !active(t)
         ? "archive"
@@ -27,6 +28,7 @@ export function Sidebar() {
           ? "upcoming"
           : t.section
     ]++;
+  }
   const coding = data.tasks.filter((t) => active(t) && t.section === "coding");
   const repos = unique(coding.map((t) => t.repo));
   return (
