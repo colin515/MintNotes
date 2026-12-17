@@ -138,7 +138,7 @@ impl Data {
         ensure!(
             matches!(
                 s.get("theme").and_then(Value::as_str),
-                Some("light" | "dark")
+                Some("light" | "dark" | "system")
             ) && matches!(
                 s.get("accent").and_then(Value::as_str),
                 Some("mint" | "slate" | "indigo")

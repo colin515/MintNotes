@@ -33,14 +33,14 @@ export function TopBar({
       )}
       <button className="search end" onClick={() => modal({ type: "palette" })}>
         <Search />
-        Search <kbd>Ctrl+K</kbd>
+        Search… <kbd>Ctrl+K</kbd>
       </button>
       <button
-        className="primary"
+        className="primary new-task"
         onClick={() =>
           modal({
             type: "create",
-            section: view === "coding" ? "coding" : "general",
+            section: view === "general" || view === "coding" ? view : undefined,
           })
         }
       >

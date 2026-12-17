@@ -61,15 +61,16 @@ export function SettingsView() {
         <div className="row wrap">
           <strong>Theme</strong>
           <div className="seg end">
-            {["dark", "light"].map((value) => (
+            {["system", "light", "dark"].map((value) => (
               <button
+                aria-pressed={s.theme === value}
                 className={s.theme === value ? "selected" : ""}
                 key={value}
                 onClick={() =>
                   change({ kind: "setting", key: "theme", value }, "")
                 }
               >
-                Mint-Y-{titleCase(value)}
+                {titleCase(value)}
               </button>
             ))}
           </div>

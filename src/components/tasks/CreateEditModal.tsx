@@ -107,11 +107,11 @@ export function CreateEditModal({
   section: initial,
   task,
 }: {
-  section: Section;
+  section?: Section;
   task?: Task;
 }) {
   const { data, modal, repo: filter, today, change, expand } = useApp();
-  const [section, select] = useState(initial),
+  const [section, select] = useState<Section>(initial ?? "general"),
     [title, set] = useState(task?.title ?? ""),
     [p, priority] = useState<Priority>(task?.priority ?? "normal"),
     [note, notes] = useState(task?.description_md ?? ""),
@@ -123,7 +123,18 @@ export function CreateEditModal({
     [busy, saving] = useState(false);
   const close = () => modal(null);
   return (
-    <Modal title={task ? "Edit Task" : "New Task"} close={close}>
+    <Modal
+      title={
+        task
+          ? "Edit Task"
+          : !initial
+            ? "New Task"
+            : initial === "coding"
+              ? "New Coding Task"
+              : "New General Task"
+      }
+      close={close}
+    >
       <form
         className="stack"
         onSubmit={async (e) => {
@@ -171,15 +182,17 @@ export function CreateEditModal({
         />
         {!task && (
           <div className="row">
-            <PillDropdown
-              kind="control"
-              options={["general", "coding"] as const}
-              value={section}
-              onChange={(s) => {
-                select(s);
-                link(undefined);
-              }}
-            />
+            {!initial && (
+              <PillDropdown
+                kind="control"
+                options={["general", "coding"] as const}
+                value={section}
+                onChange={(s) => {
+                  select(s);
+                  link(undefined);
+                }}
+              />
+            )}
             <PillDropdown options={priorities} value={p} onChange={priority} />
           </div>
         )}

@@ -203,8 +203,13 @@ export function TaskList({ board }: { board: boolean }) {
   if (!heads.length && !board)
     return (
       <EmptyState
+        create={view === "coding" ? "coding" : "general"}
         message={
-          repo ? "No active tasks in this repo" : "No active " + view + " tasks"
+          repo
+            ? "No active tasks in this repo"
+            : view === "coding"
+              ? "Ready for your next change"
+              : "Your list is clear"
         }
       />
     );

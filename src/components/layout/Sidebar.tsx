@@ -52,6 +52,7 @@ export function Sidebar() {
         </button>
       </div>
       <nav>
+        {!slim && <h3>Workspace</h3>}
         {(
           [
             ["general", ListChecks],

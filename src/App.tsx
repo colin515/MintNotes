@@ -114,7 +114,7 @@ export default function App() {
     if (key === "n")
       modal({
         type: "create",
-        section: view === "coding" ? "coding" : "general",
+        section: view === "general" || view === "coding" ? view : undefined,
       });
     if (key === "i" && selected?.section === "coding" && active(selected))
       modal({ type: "import", task: selected });

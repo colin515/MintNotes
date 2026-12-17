@@ -82,7 +82,7 @@ export type Review = {
   dedupe_hash: string;
 };
 export type Settings = {
-  theme: "dark" | "light";
+  theme: "dark" | "light" | "system";
   accent: "mint" | "indigo" | "slate";
   stale_days: number;
   sidebar_collapsed: boolean;
