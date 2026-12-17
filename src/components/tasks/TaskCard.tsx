@@ -53,6 +53,14 @@ export function Metadata({ t }: { t: Task }) {
           {done}/{subs.length}
         </span>
       )}
+      {t.tags && <span className="badge">{t.tags}</span>}
+      {t.due_date && (
+        <span className={"badge " + (t.due_date < today ? "late" : "")}>
+          <Clock3 size={12} />
+          {t.due_date === today ? "Today" : t.due_date}
+        </span>
+      )}
+      {t.due_time && <span className="badge">{t.due_time}</span>}
       {t.repo && <span className="tag">#{t.repo}</span>}
       {["in_pr_review", "ready_for_merge"].includes(t.status) && (
         <span

@@ -1,3 +1,4 @@
+import { useReminders } from "./hooks/useReminders";
 import { useState, useEffect } from "react";
 import { api } from "./lib/api";
 import { Context, type Dialog } from "./lib/context";
@@ -53,6 +54,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
   useTheme(data?.settings);
+  useReminders(notify);
   function open(task?: Task, hit?: Hit) {
     show(task ? { id: task.id, hit } : undefined);
   }

@@ -1,3 +1,4 @@
+import { NotificationSettings } from "./NotificationSettings";
 import { useState, useEffect } from "react";
 import {
   Download,
@@ -95,6 +96,7 @@ export function SettingsView() {
           </div>
         </div>
       </section>
+      <NotificationSettings />
       <h3>Coding</h3>
       <section className="panel row">
         <strong>Highlight stale reviews after</strong>

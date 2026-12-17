@@ -40,6 +40,9 @@ record!(Task {
     repo: Opt,
     recur_rule_json: Opt,
     next_due: Opt,
+    due_date: Opt,
+    due_time: Opt,
+    tags: Opt,
     completed_at: Opt,
     done_date: Opt,
     is_recurring_snapshot: u8,
@@ -146,6 +149,7 @@ impl Data {
                 && matches!(s.get("stale_days").and_then(Value::as_u64), Some(1..)),
             "Invalid settings"
         );
+        crate::reminders::preferences(s)?;
         let mut ids = HashSet::new();
         for id in self
             .tasks
@@ -208,7 +212,23 @@ impl Data {
                         && t.next_due.is_none()),
                 "Invalid snapshot"
             );
-            for date in t.next_due.iter().chain(t.done_date.iter()) {
+            ensure!(
+                t.due_date.is_none() || t.next_due.is_none(),
+                "Conflicting due dates"
+            );
+            if let Some(time) = &t.due_time {
+                ensure!(
+                    t.next_due.is_some() || t.due_date.is_some(),
+                    "A time needs a date"
+                );
+                crate::reminders::parse_time(time)?;
+            }
+            for date in t
+                .next_due
+                .iter()
+                .chain(t.done_date.iter())
+                .chain(t.due_date.iter())
+            {
                 date.parse::<NaiveDate>()?;
             }
             if let Some(rule) = &t.recur_rule_json {

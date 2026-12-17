@@ -1344,3 +1344,36 @@ header button.new-task:hover:not(:disabled) {
     padding-inline: 8px;
   }
 }
+input[type="time"]:not([type="checkbox"]) {
+  width: auto;
+}
+input[role="switch"] {
+  appearance: none;
+  background: var(--border-strong);
+  width: 34px;
+  height: 20px;
+  border-radius: 20px;
+  cursor: pointer;
+  padding: 2px;
+}
+input[role="switch"]:checked {
+  background: var(--accent);
+}
+input[role="switch"]::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: white;
+  transition: transform var(--spring);
+}
+input[role="switch"]:checked::before {
+  transform: translateX(14px);
+}
+input:disabled {
+  opacity: 0.55;
+}
+.toast {
+  white-space: pre-line;
+}

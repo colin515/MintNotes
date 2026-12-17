@@ -14,6 +14,9 @@ pub enum Action {
         description_md: String,
         rule: Opt,
         due: Opt,
+        due_date: Opt,
+        due_time: Opt,
+        tags: Opt,
         attach: Opt,
     },
     Edit {
@@ -23,6 +26,9 @@ pub enum Action {
         repo: Opt,
         rule: Opt,
         due: Opt,
+        due_date: Opt,
+        due_time: Opt,
+        tags: Opt,
         schedule: Option<bool>,
     },
     Priority {
@@ -195,6 +201,9 @@ impl Data {
                 description_md,
                 rule,
                 due,
+                due_date,
+                due_time,
+                tags,
                 attach,
             } => {
                 let sort_order = self.bottom(&section, &priority);
@@ -209,6 +218,9 @@ impl Data {
                     repo: clean(repo),
                     recur_rule_json: rule,
                     next_due: due,
+                    due_date,
+                    due_time,
+                    tags: clean(tags),
                     status: "open".into(),
                     status_changed_at: stamp.clone(),
                     status_note: None,
@@ -232,6 +244,9 @@ impl Data {
                 repo,
                 rule,
                 due,
+                due_date,
+                due_time,
+                tags,
                 schedule,
             } => {
                 self.live(&id)?;
@@ -245,7 +260,12 @@ impl Data {
                 if repo.is_some() {
                     t.repo = clean(repo);
                 }
+                if tags.is_some() {
+                    t.tags = clean(tags);
+                }
                 if schedule == Some(true) {
+                    t.due_date = due_date;
+                    t.due_time = due_time;
                     t.recur_rule_json = rule;
                     t.next_due = due;
                 }
@@ -336,6 +356,7 @@ impl Data {
                         original.status = status;
                         original.recur_rule_json = None;
                         original.next_due = None;
+                        original.due_time = None;
                         original.status_changed_at = stamp.clone();
                         original.completed_at = Some(stamp.clone());
                         original.done_date = Some(today());
@@ -600,7 +621,14 @@ impl Data {
                 ensure!(
                     matches!(
                         key.as_str(),
-                        "theme" | "accent" | "sidebar_collapsed" | "stale_days"
+                        "theme"
+                            | "accent"
+                            | "sidebar_collapsed"
+                            | "stale_days"
+                            | "notifications"
+                            | "lead"
+                            | "digest"
+                            | "toasts"
                     ),
                     "Unknown setting"
                 );

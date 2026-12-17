@@ -149,6 +149,12 @@ export function DetailDrawer({ t, hit }: { t: Task; hit?: Hit }) {
                 )}
               </>
             )}
+            {(t.next_due || t.due_date) && (
+              <span className="badge">
+                Due {t.next_due ?? t.due_date} {t.due_time}
+              </span>
+            )}
+            {t.tags && <span className="badge">{t.tags}</span>}
             {t.repo && <span className="tag">#{t.repo}</span>}
             {!locked && t.section === "general" && (
               <button className="badge" onClick={edit}>

@@ -59,6 +59,7 @@ export function UpcomingView() {
                   schedule: true,
                   rule: t.recur_rule_json!,
                   due: today,
+                  due_time: t.due_time ?? undefined,
                 },
                 "Moved to today",
               )

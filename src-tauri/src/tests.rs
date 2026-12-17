@@ -162,3 +162,65 @@ fn failed_import_preserves_prior_records_and_index() {
     assert_eq!(db::load(&s.db).unwrap(), original);
     assert_eq!(db::search(&s.db, "cafe").unwrap().len(), 2);
 }
+
+#[test]
+fn reminder_occurrences_survive_restart_and_undo() {
+    let (tmp, mut s) = setup();
+    let id = add(&mut s, "coding", "important");
+    run(
+        &mut s,
+        json!({"kind":"edit","id":id,"schedule":true,"due_date":"2026-11-03","due_time":"12:00"}),
+    )
+    .unwrap();
+    run(&mut s,json!({"kind":"create","title":"Daily","section":"general","description_md":"","priority":"normal","due":"2026-11-03","rule":"{\"freq\":\"daily\"}"})).unwrap();
+    let check = |s: &mut Store, time: &str| {
+        let mut msg = String::new();
+        reminders::check(&mut s.db, time.parse().unwrap(), |body, _| {
+            msg = body.into();
+            Ok(())
+        })
+        .unwrap();
+        msg
+    };
+    assert_eq!(check(&mut s, "2026-11-03T08:59:00"), "");
+    assert!(check(&mut s, "2026-11-03T09:00:00").contains("Daily"));
+    assert_eq!(check(&mut s, "2026-11-03T11:44:59"), "");
+    assert!(check(&mut s, "2026-11-03T11:45:00").contains("Café"));
+    s.db = db::open(&tmp.path().join("mintnotes.db")).unwrap();
+    assert_eq!(check(&mut s, "2026-11-04T12:00:00"), "");
+    run(
+        &mut s,
+        json!({"kind":"edit","id":id,"schedule":true,"due_date":"2026-11-04"}),
+    )
+    .unwrap();
+    run(
+        &mut s,
+        json!({"kind":"setting","key":"notifications","value":false}),
+    )
+    .unwrap();
+    assert_eq!(check(&mut s, "2026-11-05T12:00:00"), "");
+    run(
+        &mut s,
+        json!({"kind":"setting","key":"notifications","value":true}),
+    )
+    .unwrap();
+    assert!(check(&mut s, "2026-11-05T12:00:00").contains("Overdue"));
+    s.undo().unwrap();
+    assert_eq!(check(&mut s, "2026-11-05T12:00:00"), "");
+}
+
+#[test]
+fn upgrade_populated_v1_and_restore_old_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("old.db");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("001.sql")).unwrap();
+    old.execute("INSERT INTO tasks(id,section,title,status,status_changed_at,sort_order,created_at,updated_at)
+    VALUES(?1,'general','Legacy','open',?2,1,?2,?2)",rusqlite::params![uuid(),now()]).unwrap();
+    let backup = serde_json::to_string(&db::load(&old).unwrap()).unwrap();
+    drop(old);
+    let db = db::open(&path).unwrap();
+    let loaded = db::load(&db).unwrap();
+    assert_eq!(loaded, serde_json::from_str(&backup).unwrap());
+    assert_eq!(db::search(&db, "Legacy").unwrap().len(), 1);
+}

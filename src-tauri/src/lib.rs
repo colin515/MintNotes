@@ -2,6 +2,7 @@ mod backup;
 mod commands;
 mod db;
 mod models;
+mod reminders;
 use anyhow::{ensure, Context, Result};
 use commands::Action;
 use models::*;
@@ -184,6 +185,7 @@ pub fn run() {
     let mut db = db::open(&base.join("mintnotes.db")).expect("Cannot open MintNotes database");
     backup::daily(&mut db, &dir, &today()).expect("Daily backup failed");
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(Mutex::new(Store {
             db,
             dir,
@@ -192,6 +194,7 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             read,
+            reminders::start_reminders,
             copy_code,
             change,
             undo,

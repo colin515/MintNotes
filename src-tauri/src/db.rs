@@ -13,12 +13,15 @@ pub fn open(path: &Path) -> Result<Connection> {
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
     let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     anyhow::ensure!(
-        version <= 1,
+        version <= 2,
         "Database created by a newer MintNotes version"
     );
     let tx = db.transaction()?;
     if version == 0 {
         tx.execute_batch(include_str!("001.sql"))?;
+    }
+    if version < 2 {
+        tx.execute_batch(include_str!("002.sql"))?;
     }
     let data = load(&tx)?;
     data.validate()?;
