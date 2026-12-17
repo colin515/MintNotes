@@ -1,0 +1,164 @@
+use super::*;
+fn setup() -> (tempfile::TempDir, Store) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("backups");
+    let db = db::open(&tmp.path().join("mintnotes.db")).unwrap();
+    (
+        tmp,
+        Store {
+            db,
+            dir,
+            history: vec![],
+            preview: None,
+        },
+    )
+}
+fn run(s: &mut Store, v: Value) -> Result<Data> {
+    s.change(serde_json::from_value(v)?)
+}
+fn add(s: &mut Store, section: &str, p: &str) -> String {
+    run(s,json!({"kind":"create","title":"Café","section":section,"description_md":"**note**","priority":p})).unwrap().tasks.last().unwrap().id.clone()
+}
+#[test]
+fn migration_constraints_and_undo() {
+    let (_tmp, mut s) = setup();
+    let id = add(&mut s, "coding", "normal");
+    assert_eq!(
+        s.db.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, i32>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        s.db.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "wal"
+    );
+    assert!(run(&mut s, json!({"kind":"status","id":id,"status":"done"})).is_err());
+    assert!(run(&mut s,json!({"kind":"edit","id":id,"schedule":true,"rule":"{\"freq\":\"daily\"}","due":"2026-04-05"})).is_err());
+    run(&mut s, json!({"kind":"status","id":id,"status":"merged"})).unwrap();
+    assert_eq!(db::search(&s.db, "cafe").unwrap()[0]["scope"], "archive");
+    assert!(s.undo().unwrap().tasks[0].active());
+}
+#[test]
+fn chain_cycle_and_cross_section_rollback() {
+    let (_tmp, mut s) = setup();
+    let a = add(&mut s, "general", "normal");
+    let b = add(&mut s, "general", "blocker");
+    let c = add(&mut s, "coding", "normal");
+    let data = run(&mut s, json!({"kind":"link","id":b,"target":a})).unwrap();
+    assert_eq!(data.task(&a).unwrap().priority, "blocker");
+    for id in [&a, &c] {
+        assert!(run(&mut s, json!({"kind":"link","id":id,"target":b})).is_err());
+    }
+    assert_eq!(db::load(&s.db).unwrap(), data);
+    assert!(run(&mut s, json!({"kind":"status","id":b,"status":"done"})).is_err());
+    run(
+        &mut s,
+        json!({"kind":"priority","id":b,"priority":"important"}),
+    )
+    .unwrap();
+    let result = run(&mut s, json!({"kind":"status","id":a,"status":"done"})).unwrap();
+    assert_eq!(result.task(&a).unwrap().priority, "important");
+    assert!(result.task(&b).unwrap().depends_on_id.is_none());
+    assert_eq!(s.undo().unwrap().task(&b).unwrap().depends_on_id, Some(a));
+}
+#[test]
+fn fts_prefix_and_safe_snippets() {
+    let (_tmp, mut s) = setup();
+    let id = add(&mut s, "coding", "normal");
+    run(
+        &mut s,
+        json!({"kind":"add_subs","id":id,"titles":["review .java:21 @ivy-lgi"]}),
+    )
+    .unwrap();
+    for term in ["@ivy-lgi", "->", "\"(java)\":21", "*", "+ : ^", "OR NOT"] {
+        db::search(&s.db, term).unwrap();
+    }
+    let matches = db::search(&s.db, "@ivy-lg").unwrap();
+    assert_eq!(matches[0]["entity_type"], "subtask");
+    assert!(matches[0]["snippet"].as_str().unwrap().contains('\u{1}'));
+    run(&mut s, json!({"kind":"trash","id":id})).unwrap();
+    assert_eq!(db::search(&s.db, "note").unwrap()[0]["scope"], "trash");
+    run(&mut s, json!({"kind":"purge","id":id})).unwrap();
+    assert!(db::search(&s.db, "java").unwrap().is_empty());
+}
+#[test]
+fn snapshot_and_undo() {
+    let (_tmp, mut s) = setup();
+    let id = add(&mut s, "general", "normal");
+    run(
+        &mut s,
+        json!({"kind":"edit","id":id,"schedule":true,"rule":"{\"freq\":\"daily\"}","due":today()}),
+    )
+    .unwrap();
+    let next = (chrono::Local::now().date_naive() + chrono::Days::new(1)).to_string();
+    let d = run(
+        &mut s,
+        json!({"kind":"status","id":id,"status":"done","next_due":next}),
+    )
+    .unwrap();
+    assert_eq!(d.tasks[0].scope(), "upcoming");
+    assert_eq!(d.tasks[1].scope(), "recurring_log");
+    assert_eq!(s.undo().unwrap().tasks.len(), 1);
+}
+#[test]
+fn daily_rotation_and_import() {
+    let (_tmp, mut s) = setup();
+    add(&mut s, "coding", "normal");
+    for i in 1..=12 {
+        backup::daily(&mut s.db, &s.dir, &format!("2026-03-{i:02}")).unwrap();
+    }
+    assert_eq!(backup::list(&s.dir).unwrap().len(), 10);
+    let bytes = std::fs::read(s.dir.join("mintnotes-2026-03-12.json")).unwrap();
+    s.preview = Some(serde_json::from_slice(&bytes).unwrap());
+    add(&mut s, "general", "normal");
+    assert_eq!(s.import(false).unwrap().tasks.len(), 1);
+    assert_eq!(backup::list(&s.dir).unwrap().len(), 11);
+    assert_eq!(db::search(&s.db, "caf").unwrap().len(), 1);
+}
+
+#[test]
+fn review_round_import_updates_in_place_and_indexes_code() {
+    let (_tmp, mut s) = setup();
+    let id = add(&mut s, "coding", "important");
+    let mut request = json!({"kind":"review","id":id,"round":1,"reviewer":"@ivy-lgi","summary":"Nice 👍",
+ "comments":[{"filePath":"a/Calc.java","fileName":"Calc.java","lineStart":21,"lineEnd":24,"title":"Simplify calculation","body":"Extract variable","reviewer":"@ivy-lgi","diffContext":"int current = 1;","suggestionArrow":"maxWorkingDays","dedupeHash":"same-thread","isOutdated":false,"suggestedChanges":[{"label":"Option A","before":"current","after":"replacement","raw":"current\nreplacement"}]}]});
+    let d = run(&mut s, request.clone()).unwrap();
+    assert_eq!(d.review_rounds.len(), 1);
+    let key = &d.review_comments[0].id;
+    for (q, entity) in [
+        ("Nice", "review_summary"),
+        ("replacement", "review_code"),
+        ("maxWorkingDays", "review_comment"),
+        ("Calc.java", "review_comment"),
+    ] {
+        assert_eq!(db::search(&s.db, q).unwrap()[0]["entity_type"], entity);
+    }
+    request["round"] = json!(2);
+    request["summary"] = Value::Null;
+    request["comments"][0]["githubStatusHint"] = json!("resolved");
+    request["comments"][0]["isOutdated"] = json!(true);
+    let d = run(&mut s, request).unwrap();
+    assert_eq!(d.review_rounds.len(), 1);
+    assert_eq!(d.review_comments.len(), 1);
+    assert_eq!(&d.review_comments[0].id, key);
+    assert_eq!(d.review_comments[0].is_outdated, 1);
+    assert_eq!(d.review_comments[0].status, "resolved");
+    assert!(d.review_comments[0].resolved_at.is_some());
+}
+
+#[test]
+fn failed_import_preserves_prior_records_and_index() {
+    let (_tmp, mut s) = setup();
+    let a = add(&mut s, "general", "normal");
+    let b = add(&mut s, "general", "normal");
+    let original = db::load(&s.db).unwrap();
+    let mut cycle = original.clone();
+    cycle.tasks[0].depends_on_id = Some(b);
+    cycle.tasks[1].depends_on_id = Some(a);
+    std::fs::create_dir_all(&s.dir).unwrap();
+    s.preview = Some(cycle);
+    assert!(s.import(false).is_err());
+    assert_eq!(db::load(&s.db).unwrap(), original);
+    assert_eq!(db::search(&s.db, "cafe").unwrap().len(), 2);
+}

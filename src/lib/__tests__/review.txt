@@ -1,0 +1,114 @@
+@ivy-lgi
+ivy-lgi
+commented 3w ago
+Member
+Nice 👍
+Improve the namings. Then, one can see what the purpose of a test method is without having to study the test code (in this case, I even need to look at my calendar to see whether the chosen dates are weekends or week days).
+
+‎scrum-management-test/src_test/ch/ivyteam/ivy/scrum/management/dialog/newSprint/TestCalculateMaxWorkingDays.java‎
+Line 14
+Resolved
+ivy-cgr marked this conversation as resolved.
+Diff line number	Diff line change
+public class TestCalculateMaxWorkingDays {
+ivy-lgi commented 3 weeks ago
+@ivy-lgi
+ivy-lgi
+3w ago
+Member
+Name the class identical to the class under test with the Test prefix.
+-> TestMaxWorkingDays
+
+Write a reply
+‎scrum-management-test/src_test/ch/ivyteam/ivy/scrum/management/dialog/newSprint/TestCalculateMaxWorkingDays.java‎
+Lines 19 - 20
+Resolved
+ivy-cgr marked this conversation as resolved.
+Diff line number	Diff line change
+    sprint.setStartDate(new GregorianCalendar(2026, Calendar.MARCH, 5).getTime());
+    sprint.setEndDate(new GregorianCalendar(2026, Calendar.MARCH, 23).getTime());
+ivy-lgi commented 3 weeks ago
+@ivy-lgi
+ivy-lgi
+3w ago
+Member
+I think you shouldn't use GregorianCalendar, it's part of an older Java API and only exists for backwards compatibility. Try LocalDate instead.
+-> LocalDate.of(2026, Calendar.MARCH, 5)
+
+Write a reply
+‎scrum-management-test/src_test/ch/ivyteam/ivy/scrum/management/dialog/newSprint/TestCalculateMaxWorkingDays.java‎
+Lines 21 - 24
+Outdated
+Diff line number	Diff line change
+    Float maxworkingdays = 0F;
+    maxworkingdays = MaxWorkingDays.calculate(sprint);
+
+    assertEquals(12, maxworkingdays);
+ivy-lgi commented 3 weeks ago
+@ivy-lgi
+ivy-lgi
+3w ago
+Member
+Suggested change
+    Float maxworkingdays = 0F;
+    maxworkingdays = MaxWorkingDays.calculate(sprint);
+    assertEquals(12, maxworkingdays);
+    Float maxworkingdays = MaxWorkingDays.calculate(sprint);
+    assertEquals(12, maxworkingdays);
+or even
+
+Suggested change
+    Float maxworkingdays = 0F;
+    maxworkingdays = MaxWorkingDays.calculate(sprint);
+    assertEquals(12, maxworkingdays);
+    assertEquals(12, MaxWorkingDays.calculate(sprint));
+Write a reply
+‎scrum-management-test/src_test/ch/ivyteam/ivy/scrum/management/dialog/newSprint/TestCalculateMaxWorkingDays.java‎
+Line 24
+Resolved
+ivy-cgr marked this conversation as resolved.
+Diff line number	Diff line change
+    assertEquals(12, maxworkingdays);
+ivy-lgi commented 3 weeks ago
+@ivy-lgi
+ivy-lgi
+3w ago
+Member
+We prefer to use assertThat with its fluent API. It reads much better in my opinion.
+-> assertThat(12).isEqualTo(maxWorkingDays)
+
+Write a reply
+‎scrum-management-test/src_test/ch/ivyteam/ivy/scrum/management/dialog/newSprint/TestCalculateMaxWorkingDays.java‎
+Line 21
+Resolved
+ivy-cgr marked this conversation as resolved.
+Diff line number	Diff line change
+    Float maxworkingdays = 0F;
+ivy-lgi commented 3 weeks ago
+@ivy-lgi
+ivy-lgi
+3w ago
+Member
+Use camelCase for variables.
+-> maxWorkingDays
+
+Write a reply
+‎scrum-management-test/src_test/ch/ivyteam/ivy/scrum/management/dialog/newSprint/TestCalculateMaxWorkingDays.java‎
+Line 28
+Resolved
+ivy-cgr marked this conversation as resolved.
+Diff line number	Diff line change
+  public void calculateMaxWorkingDays1() {
+ivy-lgi commented 3 weeks ago
+@ivy-lgi
+ivy-lgi
+3w ago
+Member
+Don't just number the methods, explain in the method name what the point of the test is. Also, name it like the method under test. Use, for example, the pattern <methodUnderTest>_<testExplanation>.
+-> calculate_sprintOnWeekend
+
+Some sources even suggest to follow more outlandish naming patterns for tests, e.g. incorporating what is expected and almost writing an entire sentence in the test method name. E.g., calculate_startAndEndDateInTheSameWeekend_returns0.
+
+In our team, we haven't strictly defined how we want to do it, so you can find your own style (for now) but just numbering is too little 😉
+
+Write a reply
