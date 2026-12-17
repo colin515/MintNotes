@@ -1,10 +1,12 @@
 mod backup;
 mod commands;
 mod db;
+mod desktop;
 mod jira;
 mod models;
 mod reminders;
 mod search;
+mod workspace;
 use anyhow::{ensure, Context, Result};
 use commands::Action;
 use models::*;
@@ -27,11 +29,22 @@ impl Store {
         let old = db::load(&tx)?;
         let revision: i64 = tx.query_row("PRAGMA data_version", [], |row| row.get(0))?;
         let mut next = old.clone();
-        let purge = matches!(action, Action::Purge { .. });
+        let purge = matches!(
+            &action,
+            Action::Purge { .. }
+                | Action::EmptyTrash
+                | Action::PageDelete { .. }
+                | Action::ImageRemove { .. }
+                | Action::NotePurge { .. }
+        ) || matches!(&action, Action::TipState { operation, .. } if operation == "purge");
         let pref = matches!(action, Action::Setting { .. });
         next.apply(action)?;
+        if old.local_images != next.local_images {
+            workspace::check_images(&next.local_images)?;
+        }
         db::save(&tx, &old, &next, false)?;
         tx.commit()?;
+        self.sync_images(&old, &next);
         if purge {
             self.history.clear()
         } else if !pref && old != next {
@@ -55,10 +68,30 @@ impl Store {
         );
         let old = db::load(&tx)?;
         next.settings = old.settings.clone();
+        next.custom_page_storage = old
+            .custom_page_storage
+            .iter()
+            .filter(|row| next.custom_pages.iter().any(|p| p.id == row.page_id))
+            .cloned()
+            .collect();
         db::save(&tx, &old, &next, false)?;
         tx.commit()?;
+        self.sync_images(&old, &next);
         self.history.pop();
         Ok(next)
+    }
+    fn sync_images(&self, old: &Data, new: &Data) {
+        if old.local_images != new.local_images {
+            if let Some(base) = self.dir.parent() {
+                if let Err(error) = workspace::sync_images(
+                    &base.join("attachments"),
+                    &old.local_images,
+                    &new.local_images,
+                ) {
+                    eprintln!("Could not synchronize local image files: {error}");
+                }
+            }
+        }
     }
     fn import(&mut self, merge: bool) -> Result<Data> {
         let mut incoming = self.preview.clone().context("Select a backup first")?;
@@ -79,8 +112,10 @@ impl Store {
         incoming
             .settings
             .insert("last_auto_backup_date".into(), json!(today()));
+        workspace::check_images(&incoming.local_images)?;
         db::save(&tx, &old, &incoming, true)?;
         tx.commit()?;
+        self.sync_images(&old, &incoming);
         self.preview = None;
         self.history.clear();
         Ok(incoming)
@@ -92,16 +127,24 @@ fn call<T>(s: Shared<'_>, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T, 
     f(&mut store).map_err(|e| e.to_string())
 }
 #[tauri::command]
-fn read(s: Shared) -> Result<Data, String> {
-    call(s, |s| db::load(&s.db))
+fn read(s: Shared) -> Result<Value, String> {
+    call(s, |s| client_data(db::load(&s.db)?))
 }
 #[tauri::command]
-fn change(s: Shared, action: Action) -> Result<Data, String> {
-    call(s, |s| s.change(action))
+fn change(s: Shared, action: Action) -> Result<Value, String> {
+    call(s, |s| client_data(s.change(action)?))
+}
+fn client_data(mut data: Data) -> Result<Value> {
+    for image in &mut data.local_images {
+        image.data_base64.clear();
+    }
+    data.custom_page_storage.clear();
+    data.tip_sources.clear();
+    Ok(serde_json::to_value(data)?)
 }
 #[tauri::command]
-fn undo(s: Shared) -> Result<Data, String> {
-    call(s, Store::undo)
+fn undo(s: Shared) -> Result<Value, String> {
+    call(s, |s| client_data(s.undo()?))
 }
 #[tauri::command]
 async fn search(s: Shared<'_>, query: String) -> Result<Vec<Value>, String> {
@@ -168,8 +211,8 @@ async fn preview(s: Shared<'_>, name: Opt) -> Result<Option<Value>, String> {
     })
 }
 #[tauri::command]
-fn import_backup(s: Shared, merge: bool) -> Result<Data, String> {
-    call(s, |s| s.import(merge))
+fn import_backup(s: Shared, merge: bool) -> Result<Value, String> {
+    call(s, |s| client_data(s.import(merge)?))
 }
 #[tauri::command]
 fn copy_code(text: String) {
@@ -178,6 +221,129 @@ fn copy_code(text: String) {
     clipboard.store();
 }
 
+#[tauri::command]
+fn read_clipboard() -> Value {
+    let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+    let html = clipboard
+        .wait_for_contents(&gtk::gdk::Atom::intern("text/html"))
+        .map(|selection| {
+            String::from_utf8_lossy(&selection.data())
+                .trim_end_matches('\0')
+                .to_owned()
+        })
+        .unwrap_or_default();
+    json!({"html": html, "text": clipboard.wait_for_text().map(|t| t.to_string()).unwrap_or_default()})
+}
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    if !workspace::web_url(&url) {
+        return Err("Invalid web link".into());
+    }
+    std::process::Command::new("xdg-open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+fn image_data(s: Shared, id: String) -> Result<String, String> {
+    call(s, |s| {
+        let (mime, bytes): (String, String) = s.db.query_row(
+            "SELECT mime,data_base64 FROM local_images WHERE id=?1",
+            [&id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(format!("data:{mime};base64,{bytes}"))
+    })
+}
+#[tauri::command]
+fn page_request(
+    s: Shared,
+    id: String,
+    method: String,
+    key: Opt,
+    value: Option<Value>,
+) -> Result<Value, String> {
+    call(s, |s| {
+        let tx =
+            s.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let allowed: u8 = tx.query_row(
+            "SELECT allow_read_tasks FROM custom_pages WHERE id=?1 AND enabled=1",
+            [&id],
+            |r| r.get(0),
+        )?;
+        let key = key.unwrap_or_default();
+        ensure!(key.len() <= 128, "Storage key is too long");
+        let result = match method.as_str() {
+            "tasks.list" => {
+                ensure!(
+                    allowed == 1,
+                    "Enable read-only access in Custom Pages settings"
+                );
+                let data = db::load(&tx)?;
+                let filter = value.unwrap_or(Value::Null);
+                let tasks: Vec<_> = data
+                    .tasks
+                    .into_iter()
+                    .filter(|t| {
+                        t.active()
+                            && filter["section"].as_str().is_none_or(|v| v == t.section)
+                            && filter["status"].as_str().is_none_or(|v| v == t.status)
+                    })
+                    .collect();
+                let tips: Vec<_> = data
+                    .tips
+                    .into_iter()
+                    .filter(|t| t.deleted_at.is_none())
+                    .collect();
+                json!({"tasks": tasks, "tips": tips})
+            }
+            "storage.listKeys" => {
+                let mut q = tx
+                    .prepare("SELECT key FROM custom_page_storage WHERE page_id=?1 ORDER BY key")?;
+                let keys = q
+                    .query_map([&id], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                json!(keys)
+            }
+            "storage.get" => {
+                use rusqlite::OptionalExtension;
+                let raw: Option<String> = tx
+                    .query_row(
+                        "SELECT value_json FROM custom_page_storage WHERE page_id=?1 AND key=?2",
+                        rusqlite::params![id, key],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                serde_json::from_str(raw.as_deref().unwrap_or("null"))?
+            }
+            "storage.set" => {
+                let raw = serde_json::to_string(&value)?;
+                ensure!(
+                    !key.is_empty() && raw.len() <= 262_144,
+                    "Invalid storage key or value"
+                );
+                let existing: i64 = tx.query_row("SELECT coalesce(sum(length(value_json)),0) FROM custom_page_storage WHERE page_id=?1 AND key!=?2", rusqlite::params![id,key], |r| r.get(0))?;
+                ensure!(
+                    existing + raw.len() as i64 <= 2_097_152,
+                    "Page storage is full"
+                );
+                tx.execute("INSERT INTO custom_page_storage VALUES(?1,?2,?3,?4,?5) ON CONFLICT(page_id,key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at", rusqlite::params![uuid(),id,key,raw,now()])?;
+                Value::Null
+            }
+            "storage.remove" => {
+                tx.execute(
+                    "DELETE FROM custom_page_storage WHERE page_id=?1 AND key=?2",
+                    rusqlite::params![id, key],
+                )?;
+                Value::Null
+            }
+            _ => anyhow::bail!("Unsupported Custom Page request"),
+        };
+        tx.commit()?;
+        Ok(result)
+    })
+}
 pub fn run() {
     let base = dirs::data_dir()
         .expect("A local data directory is required")
@@ -186,8 +352,25 @@ pub fn run() {
     std::fs::create_dir_all(&dir).expect("Cannot create data directory");
     let mut db = db::open(&base.join("mintnotes.db")).expect("Cannot open MintNotes database");
     backup::daily(&mut db, &dir, &today()).expect("Daily backup failed");
+    {
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .expect("Cannot start trash cleanup");
+        let old = db::load(&tx).expect("Cannot read workspace");
+        let mut data = old.clone();
+        workspace::purge(&mut data, false).expect("Cannot expire trash");
+        db::save(&tx, &old, &data, false).expect("Cannot save trash cleanup");
+        tx.commit().expect("Cannot finish trash cleanup");
+        if let Err(error) =
+            workspace::sync_images(&base.join("attachments"), &[], &data.local_images)
+        {
+            eprintln!("Could not synchronize local image files: {error}");
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .setup(desktop::setup)
+        .on_window_event(desktop::window_event)
         .manage(Mutex::new(Store {
             db,
             dir,
@@ -196,7 +379,16 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             read,
-            reminders::start_reminders,
+            read_clipboard,
+            open_link,
+            image_data,
+            page_request,
+            desktop::test_notification,
+            desktop::open_capture,
+            desktop::shortcut_status,
+            desktop::set_shortcut,
+            desktop::popup_action,
+            desktop::popup_read,
             copy_code,
             change,
             undo,

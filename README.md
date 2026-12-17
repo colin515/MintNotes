@@ -1,12 +1,14 @@
 # MintNotes
 
-MintNotes is a local task and PR review organizer for Linux Mint Cinnamon. It stores your notes, recurring tasks, linked steps, subtasks, and pasted reviews in SQLite. The app runs offline. Review parsing, code highlighting, Markdown rendering, and full-text search all run on your machine.
+MintNotes is a local task and PR review organizer for Linux Mint Cinnamon. General is for everyday tasks and routines. Coding tracks XIVY tickets and review comments. Tasks, notes, tips, local images, and workspace settings stay on your machine.
+
+[Browse the screenshot gallery](docs/screenshots/README.md).
 
 ## Install on Linux Mint 22.x (amd64)
 
 Download the `.deb` from the [latest release](https://github.com/colin515/MintNotes/releases/latest). Double-click it in Files and select **Install Package**, or run `sudo apt install ./<file>.deb` in the download folder, substituting the actual filename.
 
-**Updating an existing installation** — Close MintNotes and install the newer `.deb` over the existing `mint-notes` package. No uninstall or manual data transfer is needed. Reopen MintNotes as the same Linux user. It keeps your database and backups in `~/.local/share/mintnotes/` (or `$XDG_DATA_HOME/mintnotes/`). Before upgrading the database schema, MintNotes saves a `mintnotes-pre-upgrade-*.json` copy under **Settings → Data & Backups**. If the backup fails, migration stops with the existing database intact.
+**Updating an existing installation** — Close MintNotes and install the newer `.deb` over the existing `mint-notes` package. No uninstall or manual data transfer is needed. Reopen MintNotes as the same Linux user. It keeps your database, local attachments, and backups in `~/.local/share/mintnotes/` (or `$XDG_DATA_HOME/mintnotes/`). Before upgrading the database schema, MintNotes saves a `mintnotes-pre-upgrade-*.json` copy under **Settings → Data & Backups**. If the backup fails, migration stops with the existing database intact.
 
 For a public repository, install the latest release in one command with curl and Python 3.
 
@@ -31,7 +33,7 @@ sudo apt-get update
 sudo apt-get install -y build-essential curl pkg-config libwebkit2gtk-4.1-dev \
   libgtk-3-dev librsvg2-dev libssl-dev libayatana-appindicator3-dev gstreamer1.0-plugins-base patchelf
 rustup default stable
-npm install
+npm ci
 npm run tauri dev
 ```
 
@@ -41,63 +43,63 @@ Run the commands in the repository root. The desktop development command starts 
 
 ```sh
 npm ci
-npm test
 npx tsc --noEmit
+npm test
 npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo check --manifest-path src-tauri/Cargo.toml
-npm run tauri build
+cargo check --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+npm run tauri build -- --bundles deb
 ```
 
-The last command builds both packages for your system architecture. Keep the checked-in lockfiles to use compatible Tauri versions. Use the standard build permission mask (`umask 022`) if AppImage reports inaccessible files. For a linuxdeploy strip error, retry with `NO_STRIP=true npm run tauri build`.
+The amd64 package is written under `src-tauri/target/release/bundle/deb/`. Build on Ubuntu 24.04 for Linux Mint 22.x compatibility. SQLite is bundled by rusqlite. Tauri adds the GTK, WebKitGTK, and tray runtime dependencies to the package metadata.
 
-- Debian package — `src-tauri/target/release/bundle/deb/*.deb`
-- AppImage — `src-tauri/target/release/bundle/appimage/*.AppImage`
+To publish version 1.2.0, merge the release changes into `main` and run the following from a clean checkout. Keep the version in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` aligned with the tag.
 
-Build on the oldest Linux release you plan to support. System library versions on a newer distribution may prevent binaries from running on earlier releases.
+```sh
+git switch main
+git pull --ff-only origin main
+git tag -a v1.2.0 -m "MintNotes 1.2.0"
+git push origin v1.2.0
+gh run list --workflow release.yml --limit 5
+gh release download v1.2.0 -p 'MintNotes_1.2.0_amd64.deb'
+sudo apt install ./MintNotes_1.2.0_amd64.deb
+```
 
-## Working with tasks
+Quit MintNotes from its tray menu before upgrading. The **Linux Mint installer** workflow also supports a manual run that produces an installer artifact without publishing a release.
 
-- **General** shows active tasks and due routines. When you complete a routine, its final checklist is saved in Recurring Log. The next occurrence appears in Upcoming. Choose **Do now** to bring it forward.
-- **Coding** offers a stage list and a horizontal Ladder. Drag between stages, or drop onto the merge target to archive. Move a card back to record an optional reason.
-- Drop a card on the middle of another to append a chain. Use the upper or lower edge to reorder peers. Expand a chain to reorder individual steps with the grip. Drag a step out to unlink it. Complete the head to unlock the next step.
-- Open details with the right chevron. Double-click a title to edit. Paste a list into the subtask input to split it. Right-click a task for additional actions.
-- **New Task** and **N** use the current General or Coding section. From another view or the global palette, choose a section in the form. Future deadlines also appear in **Upcoming**.
-- In **Settings → Notifications**, choose when to receive desktop reminders and optional in-app toasts. The defaults are 15 minutes before a timed deadline and 09:00 local time for date-only tasks. Keep MintNotes open for live reminders. On startup it groups missed reminders and skips occurrences already submitted on this installation. Use **Send Test Notification** to check Cinnamon.
-- In **PR Review**, paste a review, diff, comment thread, or notes. Check the editable preview and choose a round. **Original paste → Use full text as summary** keeps the entire paste if the inferred structure looks wrong. Parsing uses text patterns. Check suggestions before copying code.
-- **Import Jira Story** accepts partial English and German pastes. Edit the detected fields, select a destination, and choose which groups become subtasks. Linked issues stay visible as text. Select a matching local task to join its dependency chain. Attachment names, dates and authors are stored locally. MintNotes does not download files or contact Jira. Undo removes the import as one change.
+## Daily workflow
 
-### Search
+- In **General**, press **N**, enter a title, and press **Enter**. Open **Schedule & notes** to add a deadline, recurrence, or notes. Selecting an item opens its checklist and notes alongside the list.
+- In **Coding**, enter the XIVY number and title in the quick-add bar and press **Enter**. **List** groups tickets by Working, Review, and Ready for Merge. **Board** gives you the same stages side by side.
+- On the GitHub PR conversation page, press **Ctrl+A**, then **Ctrl+C**. Open the Coding ticket and select **Smart Paste** or press **Ctrl+Shift+V**. Confirm the target and preview, then import. The preview groups new, previously imported, and edited comments, and lets you review reusable tips before saving.
+- Select **Resolve & Next** to resolve the highlighted comment and advance. Use **J/K** or the arrow keys to move and **Space** to resolve. The same controls work in Working, Review, and Ready for Merge. When the queue is clear, use the completion banner to return to GitHub or move the ticket to Review.
+- Smart Paste also reads English and German Jira stories, including descriptions, acceptance criteria, links, attachment metadata, subtasks, and activity. Choose which detected groups turn into subtasks. Edit detected fields or open **Original paste** to recover text the parser could not place.
+- **Settings → Task details → Show advanced task details** reveals extra Jira fields, priorities, repository fields, and dependency controls. **Upcoming → Calendar** shows recurring occurrences and lets you create a task on a date. Paste a screenshot into a selected task’s Notes or a focused review comment to attach it locally.
+- **Settings → Notifications** controls reminder lead time, the date-only digest, the floating reminder duration, and tray behavior. Use **Send Test Notification** to check both the desktop notification and the floating reminder. **Settings → Shortcuts** shows whether the global Quick Capture binding registered on your desktop.
+- Tips keep their original date and source ticket. Deleted tasks, notes, and tips can be restored from **Trash** for 30 days. MintNotes purges expired items at startup.
 
-Press **Ctrl+K** and enter a word, file path, reviewer, tag or code fragment. Use the arrow keys and Enter to open a match. Archived results follow current work. Search handles German spellings such as `Größe` and `Groesse`. Partial words and single-character typos expand to a limited set of nearby indexed terms.
+### Search and Quick Actions
 
-Combine filters with words, for example `in:coding has:comment validation` or `in:archive Lukas Giger`.
+| Shortcut       | Action                                                      |
+| -------------- | ----------------------------------------------------------- |
+| Ctrl+K         | Search workspace content with matching snippets and filters |
+| Ctrl+Space     | Run a context-aware Quick Action                            |
+| Ctrl+Shift+V   | Smart Paste into the current ticket                         |
+| Ctrl+Alt+Space | Open the global Quick Capture window when supported         |
+| N              | Create a task                                               |
+| J / K or ↑ / ↓ | Move through open comments                                  |
+| Space          | Toggle the focused comment                                  |
+| Ctrl+Z         | Undo a workspace change outside text editors                |
 
-| Filter | Values |
-| --- | --- |
-| `in:` | `general`, `coding`, `archive` |
-| `prio:` | `blocker`, `important` (also `high`), `normal`, `unimportant` |
-| `status:` | `open`, `in_progress`, `in_pr_review`, `ready_for_merge`, `done`, `merged` |
-| `has:` | `comment`, `subtask` |
-| `due:` | `today`, `overdue` |
-| `is:` | `recurring` |
+Search covers tasks, comments, Jira fields, tips, archived items, and Custom Pages. It supports German spelling variants and small typos. Try `in:coding has:comment validation`, `in:tips acceptance`, or `in:trash`. Other filters include `in:general`, `in:archive`, `prio:`, `status:`, `has:subtask`, `due:today`, `due:overdue`, and `is:recurring`.
 
-### Shortcuts
-
-| Shortcut | Action |
-| --- | --- |
-| N | New task |
-| I | Import review in an active Coding drawer |
-| Ctrl+K | Search or run a command |
-| Space | Cycle a focused subtask or comment |
-| Ctrl+Z | Undo a change outside text editors |
-| Esc | Close the topmost overlay |
+**AI Agent Integration** is off by default. Enable it in Settings to copy workspace context or review and apply a versioned JSON action batch. **Custom Pages** in Settings can install a self-contained HTML page with a live preview, local storage, and optional read-only access to tasks and tips.
 
 ## Data and recovery
 
 The database is `~/.local/share/mintnotes/mintnotes.db`, or `$XDG_DATA_HOME/mintnotes/mintnotes.db` when set. SQLite uses WAL and foreign keys. Database migrations run on startup. Version 1 JSON backups remain importable. The reminder log stays on this installation. The adjacent `backups/` directory holds up to ten daily `mintnotes-YYYY-MM-DD.json` files, created on startup. Treat these plain-text backups as private.
 
-**Settings → Data & Backups** exports schema version 1 JSON or a readable Markdown summary. Use JSON for a full restore. The preview validates the backup before import. Merge keeps local records and applies incoming records with matching IDs. Replace loads the backup as the entire dataset. Both restore preferences, save a separate pre-import safety copy, and rebuild the FTS5 index. The daily backup marker is local to the current installation. If a merge would create conflicting chains or review rounds, it rolls back.
+**Settings → Data & Backups** exports schema version 1 JSON or a readable Markdown summary. Use JSON to restore tasks, comments, tips, locally pasted images, and Custom Pages with their page storage. The preview validates the backup before import. Merge keeps local records and applies incoming records with matching IDs. Replace loads the backup as the entire dataset. Both restore preferences, save a separate pre-import safety copy, and rebuild the FTS5 index. The daily backup marker is local to the current installation. If a merge would create conflicting chains or review rounds, it rolls back.
 
 Undo history covers up to 30 changes in the current session. Import and permanent deletion clear it. Restoring a recurring snapshot as an active task reopens it independently of its ongoing schedule.
 

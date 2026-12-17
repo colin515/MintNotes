@@ -24,13 +24,7 @@ export function Snippet({ hit }: { hit: Hit }) {
     </span>
   );
 }
-const tabs = [
-  "All",
-  "General (Done)",
-  "Coding (Merged)",
-  "Recurring Log",
-  "Trash",
-];
+const tabs = ["All", "General (Done)", "Coding (Merged)", "Recurring Log"];
 const types: Record<string, string> = {
   task: "Tasks",
   jira: "Jira",
@@ -78,6 +72,7 @@ export function ArchiveView() {
     .filter(
       (t) =>
         !active(t) &&
+        !t.deleted_at &&
         (!tab || scope(t) === tab) &&
         (priority === "Priority" || t.priority === priority) &&
         (repo === "Repo" || t.repo === repo) &&

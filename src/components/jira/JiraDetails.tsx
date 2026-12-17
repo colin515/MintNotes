@@ -12,6 +12,8 @@ export function JiraDetails({ id, raw }: { id: string; raw: string }) {
             jira.priority,
             jira.status,
             jira.assignee,
+            jira.reporter,
+            jira.fix_version,
             jira.sprint,
             jira.labels,
             jira.completion,

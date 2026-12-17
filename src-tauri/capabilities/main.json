@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "windows": ["main"],
+  "windows": ["main", "capture", "reminder-popup"],
   "permissions": [
     "core:default",
     "notification:allow-is-permission-granted",

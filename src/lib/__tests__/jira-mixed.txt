@@ -9,7 +9,7 @@ Beschreibung
 As ivyTeam member
 I want to be able to create a new Sprint
 that working capacity can be entered by the ivyTeam members and ultimately be displayed in the Sprint Overview
- 
+
 - New Sprint Dialog
   - Allows to define the following values
     - Version code name
@@ -70,15 +70,15 @@ Alle
 
 
 
-- 
+-
 - Lukas Gigervor 2 Monaten
-- 
-- 
+-
+-
 - Tested on commit 568ec8f
-- works  
+- works
 - Feedback:
   - Missing validation: I can enter an end date that is earlier than the start date.
   - How are the initial values for start and end date set? Looks like it just adds 3 weeks to the previous dates? Fine for now, but maybe you can introduce more sophisticated logic in the future.
 - Please add acceptance criteria to stories you resolve in the future.
-- 
+-
 -

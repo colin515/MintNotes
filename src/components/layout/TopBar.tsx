@@ -1,6 +1,15 @@
-import { FileInput, Columns3, List, Plus, Search } from "lucide-react";
+import {
+  ClipboardPaste,
+  Columns3,
+  List,
+  Plus,
+  Search,
+  Sparkles,
+  Zap,
+} from "lucide-react";
 import { useApp } from "../../lib/context";
 import { titleCase } from "../../lib/types";
+
 export function TopBar({
   ladder,
   toggle,
@@ -8,13 +17,15 @@ export function TopBar({
   ladder: boolean;
   toggle: (v: boolean) => void;
 }) {
-  const { view, modal, repo } = useApp();
+  const { view, modal, data } = useApp();
+  const name = view.startsWith("page:")
+    ? data.custom_pages.find((p) => `page:${p.id}` === view)?.name
+    : titleCase(view);
   return (
-    <header>
-      <h1>{titleCase(view)}</h1>
-      {repo && <span className="tag clip">#{repo}</span>}
+    <header className="topbar">
+      <h1>{name}</h1>
       {view === "coding" && (
-        <div className="seg">
+        <div className="seg" aria-label="Coding layout">
           <button
             className={!ladder ? "selected" : ""}
             onClick={() => toggle(false)}
@@ -27,27 +38,42 @@ export function TopBar({
             onClick={() => toggle(true)}
           >
             <Columns3 />
-            Ladder
+            Board
           </button>
         </div>
       )}
-      <button className="search end" onClick={() => modal({ type: "palette" })}>
+      <button
+        className="search end"
+        aria-label="Search"
+        onClick={() => modal({ type: "palette" })}
+      >
         <Search />
-        Search… <kbd>Ctrl+K</kbd>
+        <span>Search</span>
+        <kbd>Ctrl+K</kbd>
       </button>
-      {(view === "general" || view === "coding") && (
+      <button
+        className="quiet"
+        aria-label="Quick Actions"
+        title="Quick Actions"
+        onClick={() => modal({ type: "quick" })}
+      >
+        <Zap />
+      </button>
+      <button className="quiet" onClick={() => modal({ type: "smart" })}>
+        <ClipboardPaste />
+        <span>Smart Paste</span>
+      </button>
+      {data.settings.ai_enabled && (
         <button
-          className="import-jira"
-          title="Import Jira Story"
-          aria-label="Import Jira Story"
-          onClick={() => modal({ type: "jira" })}
+          className="quiet"
+          aria-label="AI Agent"
+          onClick={() => modal({ type: "ai" })}
         >
-          <FileInput />
-          <span>Import Jira Story</span>
+          <Sparkles />
         </button>
       )}
       <button
-        className="primary new-task"
+        className="new-task"
         onClick={() =>
           modal({
             type: "create",
@@ -56,7 +82,8 @@ export function TopBar({
         }
       >
         <Plus />
-        New Task<kbd>N</kbd>
+        <span>New Task</span>
+        <kbd>N</kbd>
       </button>
     </header>
   );

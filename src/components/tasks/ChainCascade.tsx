@@ -224,7 +224,7 @@ export function TaskList({ board }: { board: boolean }) {
       onDragCancel={clear}
     >
       {board ? (
-        <LadderBoard list={list} dragging={!!drag} />
+        <LadderBoard />
       ) : (
         stages.map((stage) => {
           const cards = list(stage),

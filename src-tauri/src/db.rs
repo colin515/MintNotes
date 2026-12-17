@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(path)?;
@@ -46,6 +46,9 @@ pub fn open(path: &Path) -> Result<Connection> {
     if version < 4 {
         tx.execute_batch(include_str!("004.sql"))?;
     }
+    if version < 5 {
+        tx.execute_batch(include_str!("005.sql"))?;
+    }
     let data = load(&tx)?;
     data.validate()?;
     if version < SCHEMA_VERSION {
@@ -61,7 +64,11 @@ fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 fn rows<T: DeserializeOwned>(db: &Connection, table: &str) -> Result<Vec<T>> {
-    let fields = columns(db, table)?
+    let cols = columns(db, table)?;
+    if cols.is_empty() {
+        return Ok(Vec::new());
+    }
+    let fields = cols
         .iter()
         .map(|c| format!("'{c}',{c}"))
         .collect::<Vec<_>>()
@@ -86,6 +93,12 @@ pub fn load(db: &Connection) -> Result<Data> {
         subtasks: rows(db, "subtasks")?,
         review_rounds: rows(db, "review_rounds")?,
         review_comments: rows(db, "review_comments")?,
+        tips: rows(db, "tips")?,
+        tip_sources: rows(db, "tip_sources")?,
+        local_images: rows(db, "local_images")?,
+        trashed_notes: rows(db, "trashed_notes")?,
+        custom_pages: rows(db, "custom_pages")?,
+        custom_page_storage: rows(db, "custom_page_storage")?,
     })
 }
 fn write_rows<T: Serialize + PartialEq>(
@@ -144,7 +157,7 @@ pub fn save(tx: &Transaction, old: &Data, new: &Data, full: bool) -> Result<()> 
     }
     let mut dirty = HashSet::new();
     if full {
-        tx.execute("DELETE FROM tasks", [])?;
+        tx.execute_batch("DELETE FROM tasks; DELETE FROM tips; DELETE FROM custom_pages;")?;
     }
     macro_rules! sync {
         ($table:ident,$parent:ident) => {
@@ -163,6 +176,12 @@ pub fn save(tx: &Transaction, old: &Data, new: &Data, full: bool) -> Result<()> 
     sync!(subtasks, task_id);
     sync!(review_rounds, task_id);
     sync!(review_comments, task_id);
+    sync!(tips, id);
+    sync!(tip_sources, id);
+    sync!(local_images, task_id);
+    sync!(trashed_notes, id);
+    sync!(custom_pages, id);
+    sync!(custom_page_storage, id);
     if full {
         rebuild_search_index(tx, new)?
     } else {
@@ -171,6 +190,7 @@ pub fn save(tx: &Transaction, old: &Data, new: &Data, full: bool) -> Result<()> 
             if let Ok(task) = new.task(&id) {
                 index_task(tx, new, task)?;
             }
+            index_extra(tx, new, &id)?;
         }
     }
     Ok(())
@@ -179,6 +199,75 @@ fn rebuild_search_index(tx: &Transaction, data: &Data) -> Result<()> {
     tx.execute("DELETE FROM search_index", [])?;
     for t in &data.tasks {
         index_task(tx, data, t)?;
+    }
+    for id in data
+        .tips
+        .iter()
+        .map(|t| &t.id)
+        .chain(data.custom_pages.iter().map(|p| &p.id))
+        .chain(data.trashed_notes.iter().map(|n| &n.id))
+    {
+        index_extra(tx, data, id)?;
+    }
+    Ok(())
+}
+fn index_extra(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
+    if let Some(note) = data.trashed_notes.iter().find(|n| n.id == id) {
+        let task = data.task(&note.task_id)?;
+        tx.execute(
+            "INSERT INTO search_index VALUES(?,?,?,?,?,?,?)",
+            params![
+                id,
+                "trashed_note",
+                id,
+                "trash",
+                Option::<String>::None,
+                "Note",
+                format!("{} {}", task.title, note.body)
+            ],
+        )?;
+    }
+    if let Some(tip) = data.tips.iter().find(|t| t.id == id) {
+        tx.execute(
+            "INSERT INTO search_index VALUES(?,?,?,?,?,?,?)",
+            params![
+                id,
+                "tip",
+                id,
+                if tip.deleted_at.is_some() {
+                    "trash"
+                } else {
+                    "tips"
+                },
+                tip.author,
+                "Tip",
+                format!(
+                    "{} {} {} {}",
+                    tip.title,
+                    tip.body,
+                    tip.category,
+                    tip.author.as_deref().unwrap_or("")
+                )
+            ],
+        )?;
+    }
+    if let Some(page) = data
+        .custom_pages
+        .iter()
+        .find(|p| p.id == id && p.enabled == 1)
+    {
+        tx.execute(
+            "INSERT INTO search_index VALUES(?,?,?,?,?,?,?)",
+            params![
+                id,
+                "page",
+                id,
+                "pages",
+                Option::<String>::None,
+                "Custom Page",
+                format!("{} {}", page.name, page.description)
+            ],
+        )?;
     }
     Ok(())
 }
@@ -205,6 +294,9 @@ fn index_task(tx: &Transaction, data: &Data, t: &Task) -> Result<()> {
         },
         &[
             &t.title,
+            t.ticket_key.as_deref().unwrap_or_default(),
+            t.pr_url.as_deref().unwrap_or_default(),
+            t.jira_url.as_deref().unwrap_or_default(),
             t.repo.as_deref().unwrap_or_default(),
             t.tags.as_deref().unwrap_or_default(),
             &t.priority,

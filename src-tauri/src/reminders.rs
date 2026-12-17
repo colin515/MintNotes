@@ -43,12 +43,30 @@ pub fn preferences(settings: &BTreeMap<String, Value>) -> Result<Preferences> {
     Ok(prefs)
 }
 
-// Check local wall-clock deadlines even while WebKit timers are suspended.
-// Serialize dispatch with other windows. A failed submission rolls back the claims.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Reminder {
+    pub id: String,
+    pub title: String,
+    pub ticket: Option<String>,
+    pub when: String,
+    pub note: String,
+}
+
+#[cfg(test)]
 pub fn check(
     db: &mut Connection,
     now: NaiveDateTime,
     dispatch: impl FnOnce(&str, bool) -> Result<()>,
+) -> Result<()> {
+    collect(db, now, |body, toast, _| dispatch(body, toast))
+}
+
+// Check local wall-clock deadlines even while WebKit timers are suspended.
+// Serialize dispatch with other windows. A failed submission rolls back the claims.
+pub fn collect(
+    db: &mut Connection,
+    now: NaiveDateTime,
+    dispatch: impl FnOnce(&str, bool, Vec<Reminder>) -> Result<()>,
 ) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let settings = tx
@@ -60,14 +78,17 @@ pub fn check(
         })
         .collect::<Result<_>>()?;
     let prefs = preferences(&settings)?;
-    if !prefs.notifications {
+    if !prefs.notifications
+        || settings.get("reminders_muted").and_then(Value::as_bool) == Some(true)
+    {
         return Ok(());
     }
     let digest = parse_time(&prefs.digest)?;
     let mut items = vec![];
+    let migrated: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     {
         let mut q = tx.prepare(
-            "SELECT id,title,coalesce(next_due,due_date),due_time FROM tasks
+            "SELECT id,title,coalesce(next_due,due_date),due_time,ticket_key,description_md FROM tasks
              WHERE completed_at IS NULL AND deleted_at IS NULL
                AND coalesce(next_due,due_date) IS NOT NULL
                AND NOT EXISTS (
@@ -103,42 +124,87 @@ pub fn check(
                 } else {
                     "Due"
                 };
-                items.push(format!(
-                    "{when} {date} {} · {title}",
-                    time.unwrap_or_default()
-                ));
+                items.push(Reminder {
+                    id,
+                    title,
+                    ticket: row.get(4)?,
+                    when: format!("{when} {date} {}", time.unwrap_or_default())
+                        .trim()
+                        .into(),
+                    note: row.get::<_, String>(5)?.chars().take(180).collect(),
+                });
             }
         }
     }
+    if migrated >= 5 {
+        let mut q = tx.prepare("SELECT t.id,t.title,t.ticket_key,t.description_md FROM reminder_snoozes s JOIN tasks t ON t.id=s.task_id WHERE s.until_local<=?1 AND t.deleted_at IS NULL AND t.completed_at IS NULL")?;
+        let due = q
+            .query_map([now.to_string()], |row| {
+                Ok(Reminder {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    ticket: row.get(2)?,
+                    when: "Snoozed reminder".into(),
+                    note: row.get::<_, String>(3)?.chars().take(180).collect(),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for item in due {
+            tx.execute("DELETE FROM reminder_snoozes WHERE task_id=?1", [&item.id])?;
+            items.push(item);
+        }
+    }
     if !items.is_empty() {
-        let mut body = items[..items.len().min(3)].join("\n");
+        let mut body = items
+            .iter()
+            .take(3)
+            .map(|i| format!("{} · {}", i.when, i.title))
+            .collect::<Vec<_>>()
+            .join("\n");
         if items.len() > 3 {
             body.push_str(&format!("\n+ {} more", items.len() - 3));
         }
-        dispatch(&body, prefs.toasts)?;
+        dispatch(&body, prefs.toasts, items)?;
     }
     tx.commit()?;
     Ok(())
 }
 
-#[tauri::command]
-pub fn start_reminders(app: tauri::AppHandle) {
+pub fn start(app: tauri::AppHandle) {
     static START: Once = Once::new();
     START.call_once(move || {
         std::thread::spawn(move || loop {
             let store = app.state::<Mutex<Store>>();
             if let Ok(mut s) = store.lock() {
-                if let Err(err) = check(&mut s.db, Local::now().naive_local(), |body, toast| {
-                    app.notification()
-                        .builder()
-                        .title("MintNotes · Reminders")
-                        .body(body)
-                        .show()?;
-                    if toast {
-                        let _ = app.emit("reminder", body);
-                    }
-                    Ok(())
-                }) {
+                let duration =
+                    s.db.query_row(
+                        "SELECT value FROM app_settings WHERE key='popup_seconds'",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(60);
+                if let Err(err) = collect(
+                    &mut s.db,
+                    Local::now().naive_local(),
+                    |body, toast, items| {
+                        if let Err(error) = app
+                            .notification()
+                            .builder()
+                            .title("MintNotes · Reminders")
+                            .body(body)
+                            .show()
+                        {
+                            eprintln!("Native notification unavailable: {error}");
+                        }
+                        if toast {
+                            let _ = app.emit("reminder", body);
+                        }
+                        crate::desktop::queue_popup(&app, items, duration)?;
+                        Ok(())
+                    },
+                ) {
                     eprintln!("Reminder error: {err}");
                 }
             }

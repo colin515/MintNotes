@@ -120,7 +120,7 @@ export function TaskCard({
   zone?: string;
   board?: boolean;
 }) {
-  const { open, modal, change, menu, expanded, expand } = useApp();
+  const { open, change, menu, expanded, expand, selected } = useApp();
   const { setNodeRef, attributes, listeners, isDragging } = useSortable({
     id: t.id,
     data: { task: t, head: group[0].id },
@@ -135,6 +135,8 @@ export function TaskCard({
       ref={setNodeRef}
       className={[
         "task-card",
+        t.section === "general" ? "general-task-row" : "",
+        selected?.id === t.id ? "current" : "",
         zone,
         locked ? "step" : "",
         isDragging ? "dragging" : "",
@@ -163,7 +165,9 @@ export function TaskCard({
           <GripVertical />
         </button>
       )}
-      {locked ? (
+      {t.section === "general" ? (
+        <i className={`due-indicator ${t.priority}`} title={t.priority} />
+      ) : locked ? (
         <>
           <span className="badge">#{step + 1}</span>
           <span className="pill locked">Locked • #{step + 1}</span>
@@ -175,12 +179,18 @@ export function TaskCard({
         </>
       )}
       <div className="grow">
-        <InlineTitle
-          value={t.title}
-          save={(title) =>
-            change({ kind: "edit", id: t.id, title }, "Title updated")
-          }
-        />
+        {t.section === "general" ? (
+          <button className="quiet general-task-title" onClick={() => open(t)}>
+            <span className="clip">{t.title}</span>
+          </button>
+        ) : (
+          <InlineTitle
+            value={t.title}
+            save={(title) =>
+              change({ kind: "edit", id: t.id, title }, "Title updated")
+            }
+          />
+        )}
         <Metadata t={t} />
       </div>
       <div className="actions">
@@ -204,18 +214,8 @@ export function TaskCard({
             <Unlink />
           </button>
         )}
-        {!locked && (
+        {!locked && t.section !== "general" && (
           <>
-            {t.section === "general" && (
-              <button
-                title="Edit recurrence"
-                onClick={() =>
-                  modal({ type: "create", task: t, section: "general" })
-                }
-              >
-                <Repeat2 />
-              </button>
-            )}
             <button
               title="Move up"
               disabled={!previous}

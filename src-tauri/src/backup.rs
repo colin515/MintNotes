@@ -81,6 +81,12 @@ pub fn merge(mut old: Data, incoming: Data) -> Data {
     combine!(subtasks);
     combine!(review_rounds);
     combine!(review_comments);
+    combine!(tips);
+    combine!(tip_sources);
+    combine!(local_images);
+    combine!(trashed_notes);
+    combine!(custom_pages);
+    combine!(custom_page_storage);
     old.settings.extend(incoming.settings);
     old
 }

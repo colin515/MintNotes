@@ -21,9 +21,9 @@ pub fn rank(p: &str) -> usize {
 }
 
 macro_rules! record {
- ($name:ident {$($field:ident:$ty:ty),* $(,)?})=>{
+ ($name:ident {$($(#[$attr:meta])* $field:ident:$ty:ty),* $(,)?})=>{
  #[derive(Serialize,Deserialize,Clone,Debug,PartialEq)]
- pub struct $name {$(pub $field:$ty),*}
+ pub struct $name {$($(#[$attr])* pub $field:$ty),*}
  };
 }
 record!(Task {
@@ -44,6 +44,11 @@ record!(Task {
     due_time: Opt,
     tags: Opt,
     jira_json: Opt,
+    ticket_key: Opt,
+    pr_url: Opt,
+    jira_url: Opt,
+    #[serde(default)]
+    late_comments: u32,
     completed_at: Opt,
     done_date: Opt,
     is_recurring_snapshot: u8,
@@ -72,7 +77,66 @@ record!(Round {
     summary_body: String,
     created_at: String
 });
-record!(Comment{id:String,round_id:String,task_id:String,file_path:String,file_name:String,line_start:Option<u32>,line_end:Option<u32>,reviewer:Opt,title:String,body:String,suggestion_arrow:Opt,diff_context:String,suggested_changes_json:String,is_outdated:u8,github_status_hint:Opt,status:String,wont_fix_reason:Opt,dedupe_hash:String,created_at:String,resolved_at:Opt,updated_at:String});
+record!(Comment{id:String,round_id:String,task_id:String,file_path:String,file_name:String,line_start:Option<u32>,line_end:Option<u32>,reviewer:Opt,title:String,body:String,suggestion_arrow:Opt,diff_context:String,suggested_changes_json:String,is_outdated:u8,github_status_hint:Opt,status:String,wont_fix_reason:Opt,dedupe_hash:String,external_id:Opt,external_url:Opt,comment_date:Opt,#[serde(default = "pr")] source_type:String,created_at:String,resolved_at:Opt,updated_at:String});
+fn pr() -> String {
+    "pr".into()
+}
+record!(Tip {
+    id: String,
+    title: String,
+    body: String,
+    category: String,
+    author: Opt,
+    tip_date: Opt,
+    imported_at: String,
+    source_task_id: Opt,
+    source_comment_id: Opt,
+    source_type: String,
+    pinned: u8,
+    seen_count: u32,
+    dedupe_hash: String,
+    deleted_at: Opt
+});
+record!(TipSource {
+    id: String,
+    tip_id: String,
+    source_key: String
+});
+record!(TrashedNote {
+    id: String,
+    task_id: String,
+    body: String,
+    deleted_at: String
+});
+record!(LocalImage {
+    id: String,
+    task_id: String,
+    comment_id: Opt,
+    note_id: Opt,
+    mime: String,
+    data_base64: String,
+    created_at: String
+});
+record!(CustomPage {
+    id: String,
+    slug: String,
+    name: String,
+    icon: String,
+    description: String,
+    html_code: String,
+    allow_read_tasks: u8,
+    sort_order: i64,
+    enabled: u8,
+    created_at: String,
+    updated_at: String
+});
+record!(PageStorage {
+    id: String,
+    page_id: String,
+    key: String,
+    value_json: String,
+    updated_at: String
+});
 record!(Suggestion {
     label: String,
     before: String,
@@ -88,6 +152,18 @@ pub struct Data {
     pub subtasks: Vec<Subtask>,
     pub review_rounds: Vec<Round>,
     pub review_comments: Vec<Comment>,
+    #[serde(default)]
+    pub tips: Vec<Tip>,
+    #[serde(default)]
+    pub tip_sources: Vec<TipSource>,
+    #[serde(default)]
+    pub local_images: Vec<LocalImage>,
+    #[serde(default)]
+    pub trashed_notes: Vec<TrashedNote>,
+    #[serde(default)]
+    pub custom_pages: Vec<CustomPage>,
+    #[serde(default)]
+    pub custom_page_storage: Vec<PageStorage>,
 }
 impl Task {
     pub fn active(&self) -> bool {
@@ -153,6 +229,7 @@ impl Data {
             "Invalid settings"
         );
         crate::reminders::preferences(s)?;
+        crate::workspace::validate(self)?;
         let mut ids = HashSet::new();
         for id in self
             .tasks

@@ -17,6 +17,12 @@ pub struct Feedback {
 #[derive(Serialize, Deserialize)]
 pub struct Jira {
     pub key: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub reporter: String,
+    #[serde(default)]
+    pub fix_version: String,
     pub priority: String,
     pub status: String,
     pub r#type: String,
@@ -35,6 +41,9 @@ impl Jira {
     pub fn details(&self) -> String {
         [
             &self.key,
+            &self.url,
+            &self.reporter,
+            &self.fix_version,
             &self.priority,
             &self.status,
             &self.r#type,
@@ -77,6 +86,15 @@ pub fn insert_steps(data: &mut Data, id: &str, steps: Vec<Step>) -> Result<()> {
             .parent
             .map(|i| ids.get(i).cloned().context("Invalid Jira hierarchy"))
             .transpose()?;
+        if let Some(previous) = data.subtasks.iter().find(|sub| {
+            sub.task_id == id
+                && sub.title == step.title
+                && sub.origin.as_deref() == Some(&step.origin)
+                && sub.parent_id == parent_id
+        }) {
+            ids.push(previous.id.clone());
+            continue;
+        }
         let key = uuid();
         data.subtasks.push(Subtask {
             id: key.clone(),

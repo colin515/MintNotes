@@ -1,4 +1,5 @@
 import { useReminders } from "./hooks/useReminders";
+import { listen } from "@tauri-apps/api/event";
 import { useState, useEffect } from "react";
 import { api } from "./lib/api";
 import { Context, type Dialog } from "./lib/context";
@@ -9,6 +10,7 @@ import {
   type Status,
   type Hit,
   stages,
+  codingStage,
   active,
 } from "./lib/types";
 import { computeNextDue, localDate } from "./lib/recurrence";
@@ -26,7 +28,14 @@ import { ContextMenu } from "./components/tasks/ContextMenu";
 import { DetailDrawer } from "./components/tasks/DetailDrawer";
 import { UpcomingView } from "./components/upcoming/UpcomingView";
 import { ArchiveView } from "./components/archive/ArchiveView";
-import { ImportJiraModal } from "./components/jira/ImportJiraModal";
+import { SmartPasteModal } from "./components/coding/SmartPasteModal";
+import { CodingList } from "./components/coding/CodingList";
+import { LadderBoard } from "./components/coding/LadderBoard";
+import { TipsView, TipEditor } from "./components/tips/TipsView";
+import { TrashView } from "./components/trash/TrashView";
+import { QuickActions } from "./components/layout/QuickActions";
+import { AgentModal } from "./components/layout/AgentModal";
+import { CustomFrame } from "./components/pages/CustomFrame";
 import { ImportPrModal } from "./components/coding/ImportPrModal";
 import { Modal } from "./components/common/Modal";
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
@@ -36,7 +45,9 @@ export default function App() {
     [error, fail] = useState(""),
     [view, select] = useState<View>("general"),
     [repo, filter] = useState(""),
-    [ladder, toggle] = useState(false);
+    [ladder, toggle] = useState(false),
+    [calendar, showCalendar] = useState(false),
+    [tip, selectTip] = useState<string>();
   const [dialog, modal] = useState<Dialog | null>(null),
     [drawer, show] = useState<{ id: string; hit?: Hit }>(),
     [popup, context] = useState<{ task: Task; x: number; y: number }>();
@@ -49,20 +60,73 @@ export default function App() {
   useEffect(() => {
     api
       .read()
-      .then(set)
+      .then((next) => {
+        set(next);
+        const first = next.tasks.find(
+          (t) =>
+            t.section === "general" &&
+            active(t) &&
+            (!t.next_due || t.next_due <= localDate()),
+        );
+        if (first) show({ id: first.id });
+      })
       .catch((e) => fail(String(e)));
     const timer = setInterval(() => tick(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
   useTheme(data?.settings);
   useReminders(notify);
-  function open(task?: Task, hit?: Hit) {
+  useEffect(() => {
+    const listeners = [
+      listen("smart-paste", () => modal({ type: "smart" })),
+      listen("workspace-refresh", () => {
+        void api
+          .read()
+          .then(set)
+          .catch((e) => fail(String(e)));
+      }),
+      listen<string>("open-task", ({ payload }) => {
+        void api
+          .read()
+          .then((next) => {
+            set(next);
+            const task = next.tasks.find((t) => t.id === payload);
+            if (task) {
+              select(
+                task.deleted_at
+                  ? "trash"
+                  : task.completed_at
+                    ? "archive"
+                    : task.section,
+              );
+              show({ id: task.id });
+              modal(null);
+            }
+          })
+          .catch((e) => fail(String(e)));
+      }),
+    ];
+    for (const listener of listeners) void listener.catch(() => {});
+    return () => {
+      for (const listener of listeners)
+        void listener.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, []);
+  function open(task?: Pick<Task, "id">, hit?: Hit) {
     show(task ? { id: task.id, hit } : undefined);
   }
   function go(v: View, r = "") {
     select(v);
     filter(r);
-    open();
+    const first = data?.tasks.find(
+      (t) =>
+        t.section === v &&
+        active(t) &&
+        (!r || t.repo === r) &&
+        (!t.next_due || t.next_due <= today),
+    );
+    open(first);
+    selectTip(undefined);
     modal(null);
     context(undefined);
   }
@@ -100,7 +164,10 @@ export default function App() {
   function status(t: Task, s: Status) {
     if (t.status === s) return;
     const order = stages(t.section);
-    if (t.section === "coding" && order.indexOf(t.status) > order.indexOf(s))
+    if (
+      t.section === "coding" &&
+      order.indexOf(codingStage(t.status)) > order.indexOf(codingStage(s))
+    )
       modal({ type: "reason", task: t, status: s });
     else transition(t, s);
   }
@@ -113,6 +180,8 @@ export default function App() {
     }
     if (dialog || popup || document.querySelector(".modal,.popup")) return;
     if (key === "z") undo();
+    if (key === "quick") modal({ type: "quick" });
+    if (key === "smart") modal({ type: "smart", task: selected });
     if (key === "k") modal({ type: "palette" });
     if (key === "n")
       modal({
@@ -120,8 +189,8 @@ export default function App() {
         section: view === "general" || view === "coding" ? view : undefined,
       });
     if (key === "i" && selected?.section === "coding" && active(selected))
-      modal({ type: "import", task: selected });
-  });
+      modal({ type: "smart", task: selected });
+  }, data?.settings.quick_actions_shortcut);
   if (!data)
     return (
       <div className="empty">
@@ -130,11 +199,21 @@ export default function App() {
           : "Opening MintNotes…"}
       </div>
     );
+  const showDetail =
+    !!selected &&
+    ["general", "coding", "upcoming", "archive", "trash"].includes(view);
+  const page = data.custom_pages.find(
+    (p) => p.enabled && `page:${p.id}` === view,
+  );
+  const split = view === "general" || view === "coding" || showDetail;
   return (
     <Context.Provider
       value={{
         data,
         view,
+        calendar,
+        showCalendar,
+        selected,
         go,
         repo,
         today,
@@ -150,32 +229,75 @@ export default function App() {
       }}
     >
       <Sidebar />
-      <main>
+      <main className="workspace">
         <TopBar ladder={ladder} toggle={toggle} />
-        <div className="scroll" key={view + repo + board}>
-          <div className={board ? "full" : "content"}>
+        <div
+          className={`workspace-body ${split ? "split" : ""} ${board ? "board-mode" : ""}`}
+        >
+          <div
+            className="workspace-list"
+            key={view + repo}
+            aria-label={`${view} workspace`}
+          >
             {view === "archive" ? (
-              <ArchiveView />
+              <div className="workspace-page">
+                <ArchiveView />
+              </div>
             ) : view === "settings" ? (
-              <SettingsView />
+              <div className="workspace-page">
+                <SettingsView />
+              </div>
             ) : view === "upcoming" ? (
               <UpcomingView />
+            ) : view === "tips" ? (
+              <TipsView selected={tip} />
+            ) : view === "trash" ? (
+              <TrashView highlighted={tip} />
+            ) : view === "coding" ? (
+              board ? (
+                <LadderBoard />
+              ) : (
+                <CodingList />
+              )
+            ) : page ? (
+              <CustomFrame
+                key={page.id}
+                id={page.id}
+                html={page.html_code}
+                name={page.name}
+                allow={!!page.allow_read_tasks}
+              />
             ) : (
-              <TaskList board={board} />
+              <div className="general-pane">
+                <TaskList board={false} />
+              </div>
             )}
           </div>
+          {split && (
+            <div className="workspace-detail">
+              {showDetail ? (
+                <DetailDrawer
+                  key={selected.id}
+                  t={selected}
+                  hit={drawer?.hit}
+                />
+              ) : (
+                <p className="pane-placeholder">
+                  Select an item to see its details.
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </main>
-      {selected && (
-        <DetailDrawer key={selected.id} t={selected} hit={drawer?.hit} />
-      )}
       {popup && <ContextMenu {...popup} close={() => context(undefined)} />}
       {dialog?.type === "create" && <CreateEditModal {...dialog} />}
-      {dialog?.type === "jira" && <ImportJiraModal />}
-      {dialog?.type === "palette" && <CommandPalette />}
-      {(dialog?.type === "manual" || dialog?.type === "import") && (
-        <ImportPrModal task={dialog.task} manual={dialog.type === "manual"} />
-      )}
+      {dialog?.type === "smart" && <SmartPasteModal task={dialog.task} />}
+      {dialog?.type === "quick" && <QuickActions />}
+      {dialog?.type === "ai" && <AgentModal />}
+      {dialog?.type === "new-tip" && <TipEditor close={close} />}
+      {dialog?.type === "palette" && <CommandPalette selectTip={selectTip} />}
+      {dialog?.type === "manual" && <ImportPrModal task={dialog.task} />}
       {dialog?.type === "reason" && (
         <Modal title="Move task back" close={close}>
           <form
@@ -185,7 +307,9 @@ export default function App() {
               transition(
                 dialog.task,
                 dialog.status,
-                String(new FormData(e.currentTarget).get("note")),
+                String(
+                  new FormData(e.currentTarget).get("note") ?? "",
+                ).trim() || undefined,
               );
             }}
           >
