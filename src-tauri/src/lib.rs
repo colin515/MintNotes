@@ -3,6 +3,7 @@ mod commands;
 mod db;
 mod models;
 mod reminders;
+mod search;
 use anyhow::{ensure, Context, Result};
 use commands::Action;
 use models::*;

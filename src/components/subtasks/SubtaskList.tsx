@@ -114,13 +114,21 @@ function Item({ s, locked }: { s: Subtask; locked: boolean }) {
     </div>
   );
 }
-export function SubtaskList({ task, locked }: { task: Task; locked: boolean }) {
+export function SubtaskList({
+  task,
+  locked,
+  reveal,
+}: {
+  task: Task;
+  locked: boolean;
+  reveal?: boolean;
+}) {
   const { data, change, status } = useApp(),
     [value, set] = useState(""),
     [bulk, paste] = useState(""),
     [multiple, toggle] = useState(false);
   const review = task.status === "in_pr_review",
-    [fold, collapse] = useState(review);
+    [fold, collapse] = useState(review && !reveal);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
   );

@@ -1,8 +1,8 @@
 use crate::models::*;
+pub use crate::search::search;
 use anyhow::Result;
 use rusqlite::{params, Connection, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
-use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -13,7 +13,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
     let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     anyhow::ensure!(
-        version <= 2,
+        version <= 3,
         "Database created by a newer MintNotes version"
     );
     let tx = db.transaction()?;
@@ -22,6 +22,9 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     if version < 2 {
         tx.execute_batch(include_str!("002.sql"))?;
+    }
+    if version < 3 {
+        tx.execute_batch(include_str!("003.sql"))?;
     }
     let data = load(&tx)?;
     data.validate()?;
@@ -157,30 +160,12 @@ fn rebuild_search_index(tx: &Transaction, data: &Data) -> Result<()> {
 fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
     tx.execute("DELETE FROM search_index WHERE task_id=?1", [id])?;
     let Ok(t) = data.task(id) else { return Ok(()) };
-    let date = t
-        .deleted_at
-        .as_ref()
-        .map(|v| v.chars().take(10).collect::<String>())
-        .or_else(|| t.done_date.clone())
-        .unwrap_or_else(|| t.created_at.chars().take(10).collect());
     let add =
         |kind: &str, key: &str, reviewer: Option<&str>, label: &str, content: &str| -> Result<()> {
             if !content.trim().is_empty() {
                 tx.execute(
-                    "INSERT INTO search_index VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                    params![
-                        id,
-                        kind,
-                        key,
-                        t.section,
-                        t.scope(),
-                        t.priority,
-                        t.repo,
-                        reviewer,
-                        date,
-                        label,
-                        content
-                    ],
+                    "INSERT INTO search_index VALUES(?,?,?,?,?,?,?)",
+                    params![id, kind, key, t.scope(), reviewer, label, content],
                 )?;
             }
             Ok(())
@@ -194,11 +179,35 @@ fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
         } else {
             "Task"
         },
-        &format!("{} {}", t.title, t.repo.as_deref().unwrap_or_default()),
+        &[
+            &t.title,
+            t.repo.as_deref().unwrap_or_default(),
+            t.tags.as_deref().unwrap_or_default(),
+            &t.priority,
+            &t.status,
+            t.status_note.as_deref().unwrap_or_default(),
+            t.next_due
+                .as_deref()
+                .or(t.due_date.as_deref())
+                .unwrap_or_default(),
+            t.due_time.as_deref().unwrap_or_default(),
+        ]
+        .join(" "),
     )?;
     add("note", id, None, "Note", &t.description_md)?;
     for s in data.subtasks.iter().filter(|s| s.task_id == id) {
-        add("subtask", &s.id, None, "Subtask", &s.title)?;
+        add(
+            "subtask",
+            &s.id,
+            None,
+            "Subtask",
+            &[
+                s.title.as_str(),
+                &s.status,
+                s.priority.as_deref().unwrap_or_default(),
+            ]
+            .join(" "),
+        )?;
     }
     for r in data.review_rounds.iter().filter(|r| r.task_id == id) {
         if !r.summary_body.is_empty() {
@@ -224,6 +233,7 @@ fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
         let body = [
             &c.title,
             &c.body,
+            &c.status,
             &c.file_path,
             c.reviewer.as_deref().unwrap_or_default(),
             c.suggestion_arrow.as_deref().unwrap_or_default(),
@@ -251,23 +261,4 @@ fn reindex_task(tx: &Transaction, data: &Data, id: &str) -> Result<()> {
         )?;
     }
     Ok(())
-}
-pub fn search(db: &Connection, query: &str) -> Result<Vec<Value>> {
-    let expr = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .take(32)
-        .map(|s| format!("\"{s}\"*"))
-        .collect::<Vec<_>>()
-        .join(" AND ");
-    if expr.is_empty() {
-        return Ok(vec![]);
-    }
-    let mut q=db.prepare("SELECT task_id, entity_type, entity_id, label, reviewer,
-        snippet(search_index,10,char(1),char(2),'…',24),
-        CASE WHEN scope='upcoming' AND (SELECT next_due FROM tasks WHERE id=search_index.task_id)<=?2
-        THEN 'active' ELSE scope END
-        FROM search_index WHERE search_index MATCH ?1 ORDER BY rank")?;
-    let matches=q.query_map([expr,today()],|r|Ok(json!({"task_id":r.get::<_,String>(0)?,"entity_type":r.get::<_,String>(1)?,"entity_id":r.get::<_,String>(2)?,"label":r.get::<_,String>(3)?,"reviewer":r.get::<_,Opt>(4)?,"snippet":r.get::<_,String>(5)?,"scope":r.get::<_,String>(6)?})))?;
-    Ok(matches.collect::<rusqlite::Result<_>>()?)
 }

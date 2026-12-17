@@ -224,3 +224,42 @@ fn upgrade_populated_v1_and_restore_old_json() {
     assert_eq!(loaded, serde_json::from_str(&backup).unwrap());
     assert_eq!(db::search(&db, "Legacy").unwrap().len(), 1);
 }
+
+#[test]
+fn folded_search_filters_and_typos() {
+    let (_tmp, mut s) = setup();
+    let id = add(&mut s, "general", "important");
+    run(&mut s,json!({"kind":"edit","id":id,"title":"Änderung Größe Straße","tags":"Büro, Köln","due_date":today(),"schedule":true})).unwrap();
+    for q in [
+        "aenderung",
+        "groesse",
+        "straße",
+        "strasse",
+        "BUERO",
+        "koeln",
+        "nderu",
+        "strase",
+        "aenderugn",
+        "in:general prio:high due:today status:open",
+        "due:today strasse",
+    ] {
+        assert!(!db::search(&s.db, q).unwrap().is_empty(), "{q}");
+    }
+    for q in [
+        "in:archive",
+        "in:coding",
+        "has:comment",
+        "has:subtask",
+        "is:recurring",
+        "prio:blocker",
+    ] {
+        assert!(db::search(&s.db, q).unwrap().is_empty(), "{q}");
+    }
+    run(&mut s, json!({"kind":"status","id":id,"status":"done"})).unwrap();
+    assert!(
+        db::search(&s.db, "in:archive groesse").unwrap()[0]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("Größe")
+    );
+}

@@ -88,7 +88,9 @@ export function DetailDrawer({ t, hit }: { t: Task; hit?: Hit }) {
       );
       if (item) {
         item.scrollIntoView({ block: "center" });
+        drawer.current?.querySelector(".match")?.classList.remove("match");
         item.classList.add("match");
+        item.focus({ preventScroll: true });
       }
     }, 190);
     return () => clearTimeout(timer);
@@ -169,7 +171,8 @@ export function DetailDrawer({ t, hit }: { t: Task; hit?: Hit }) {
         </div>
         <div className="drawer-body stack">
           <SubtaskList
-            key={t.id + "-" + (t.status === "in_pr_review")}
+            key={t.id + "-" + (t.status === "in_pr_review") + hit?.entity_id}
+            reveal={hit?.entity_type === "subtask"}
             task={t}
             locked={locked}
           />
