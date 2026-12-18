@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MintNotes",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "identifier": "com.mintnotes.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -20,12 +20,12 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; script-src 'self' data:; frame-src 'self' about:; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage"],
+    "targets": ["deb"],
     "category": "Utility",
     "icon": [
       "icons/32x32.png",
@@ -34,7 +34,7 @@
       "icons/icon.ico"
     ],
     "linux": {
-      "appimage": { "bundleMediaFramework": true }
+      "deb": { "depends": ["libnotify4", "xdg-utils"] }
     }
   }
 }

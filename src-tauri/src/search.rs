@@ -99,14 +99,19 @@ pub fn search(db: &Connection, query: &str) -> Result<Vec<Value>> {
     for token in query.to_lowercase().split_whitespace().take(64) {
         let (key, value) = token.split_once(':').unwrap_or(("", ""));
         let condition = match (key, value) {
-            ("in", "archive") => "s.scope IN ('archive','recurring_log','trash')",
+            ("in", "archive") => "s.scope IN ('archive','recurring_log')",
+            ("in", "tips") => "s.scope='tips'",
+            ("in", "trash") => "s.scope='trash'",
             ("in", "general" | "coding") => {
                 values.push(value.to_owned());
                 "t.section=?"
             }
             ("status", v) if !v.is_empty() => {
-                values.push(v.replace('-', "_"));
-                "t.status=?"
+                let status = v.replace('-', "_");
+                if status == "working" { "t.section='coding' AND t.status='in_progress'" } else {
+                    values.push(match status.as_str() { "review" => "in_pr_review".into(), "archive" => "merged".into(), _ => status });
+                    "t.status=?"
+                }
             }
             ("prio", v) if !v.is_empty() => {
                 values.push(if v == "high" { "important" } else { v }.to_owned());
@@ -140,18 +145,24 @@ pub fn search(db: &Connection, query: &str) -> Result<Vec<Value>> {
         if conditions.is_empty() {
             return Ok(vec![]);
         }
-        conditions.push("s.entity_type='task'");
+        conditions.push("s.entity_type IN ('task','tip','page','trashed_note')");
         ("substr(s.content,1,160)", "t.updated_at DESC")
     } else {
         conditions.push("search_index MATCH ?");
         values.push(expression(db, &words)?);
         ("snippet(search_index,6,char(1),char(2),'…',24)", "rank")
     };
+    if !query
+        .split_whitespace()
+        .any(|part| part.eq_ignore_ascii_case("in:trash"))
+    {
+        conditions.push("s.scope!='trash'");
+    }
     let sql = format!(
         "SELECT s.task_id,s.entity_type,s.entity_id,s.label,s.reviewer,{snippet},
         CASE WHEN s.scope='upcoming' AND t.next_due<=?1 THEN 'active' ELSE s.scope END
-        FROM search_index s JOIN tasks t ON t.id=s.task_id
-        WHERE {} ORDER BY {sort}",
+        FROM search_index s LEFT JOIN tasks t ON t.id=s.task_id
+        WHERE {} ORDER BY {sort} LIMIT 100",
         conditions.join(" AND ")
     );
     let mut q = db.prepare(&sql)?;

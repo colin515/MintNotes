@@ -78,7 +78,11 @@ fn fts_prefix_and_safe_snippets() {
     assert_eq!(matches[0]["entity_type"], "subtask");
     assert!(matches[0]["snippet"].as_str().unwrap().contains('\u{1}'));
     run(&mut s, json!({"kind":"trash","id":id})).unwrap();
-    assert_eq!(db::search(&s.db, "note").unwrap()[0]["scope"], "trash");
+    assert!(db::search(&s.db, "note").unwrap().is_empty());
+    assert_eq!(
+        db::search(&s.db, "in:trash note").unwrap()[0]["scope"],
+        "trash"
+    );
     run(&mut s, json!({"kind":"purge","id":id})).unwrap();
     assert!(db::search(&s.db, "java").unwrap().is_empty());
 }
@@ -342,6 +346,21 @@ fn folded_search_filters_and_typos() {
             .unwrap()
             .contains("Größe")
     );
+
+    let ticket = add(&mut s, "coding", "normal");
+    assert!(!db::search(&s.db, "in:coding status:open")
+        .unwrap()
+        .is_empty());
+    assert!(db::search(&s.db, "status:working").unwrap().is_empty());
+    run(
+        &mut s,
+        json!({"kind":"status","id":ticket,"status":"in_progress"}),
+    )
+    .unwrap();
+    assert!(db::search(&s.db, "in:coding status:open")
+        .unwrap()
+        .is_empty());
+    assert!(!db::search(&s.db, "status:working").unwrap().is_empty());
 }
 
 #[test]
@@ -423,4 +442,205 @@ fn reminders_batch_missed_items_and_retry_failed_submissions() {
     .unwrap();
     assert_eq!(count, 1);
     reminders::check(&mut s.db, at, |_, _| panic!("duplicate")).unwrap();
+}
+
+#[test]
+fn upgrade_v1_1_schema_preserves_data_and_writes_private_backup() -> Result<()> {
+    use rusqlite::params;
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("mintnotes.db");
+    let dir = tmp.path().join("backups");
+    let old = Connection::open(&path)?;
+    for sql in [
+        include_str!("001.sql"),
+        include_str!("002.sql"),
+        include_str!("003.sql"),
+        include_str!("004.sql"),
+    ] {
+        old.execute_batch(sql)?;
+    }
+    let (general, coding, round, comment, sub) = (uuid(), uuid(), uuid(), uuid(), uuid());
+    let stamp = now();
+    old.execute(
+        "UPDATE app_settings SET value=json_quote('system') WHERE key='theme'",
+        [],
+    )?;
+    old.execute("INSERT INTO tasks(id,section,title,description_md,status,status_changed_at,sort_order,created_at,updated_at,due_date,due_time)
+        VALUES(?1,'general','Team notes','Notes before upgrade','open',?2,1,?2,?2,'2026-12-01','13:45')", params![general,stamp])?;
+    old.execute("INSERT INTO tasks(id,section,title,description_md,status,status_changed_at,sort_order,created_at,updated_at,jira_json)
+        VALUES(?1,'coding','Sprint','Release checklist','ready_for_merge',?2,2,?2,?2,?3)", params![coding,stamp,json!({
+        "key":"XIVY-12345","priority":"High","status":"Review","type":"Story","assignee":"Ada","sprint":"Winter",
+        "labels":"sprint","criteria":"Checks pass","linked":"","completion":"","children":"","extra":"",
+        "attachments":[],"comments":[]
+    }).to_string()])?;
+    old.execute(
+        "INSERT INTO subtasks(id,task_id,title,sort_order,created_at,updated_at)
+        VALUES(?1,?2,'Follow up',1,?3,?3)",
+        params![sub, general, stamp],
+    )?;
+    old.execute(
+        "INSERT INTO review_rounds VALUES(?1,?2,1,'Lukas','Feedback',?3)",
+        params![round, coding, stamp],
+    )?;
+    old.execute("INSERT INTO review_comments(id,round_id,task_id,title,body,dedupe_hash,created_at,updated_at)
+        VALUES(?1,?2,?3,'Validation','Tested on commit 568ec8f','migration-hash',?4,?4)",params![comment,round,coding,stamp])?;
+    let before = db::load(&old)?;
+    drop(old);
+    std::fs::write(&dir, b"a file blocks the backup directory")?;
+    assert!(db::open(&path).is_err());
+    let unchanged = Connection::open(&path)?;
+    assert_eq!(
+        unchanged.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
+        4
+    );
+    assert_eq!(db::load(&unchanged)?, before);
+    drop(unchanged);
+    std::fs::remove_file(&dir)?;
+    for _ in 0..2 {
+        let migrated = db::open(&path)?;
+        assert_eq!(
+            migrated.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
+            5
+        );
+        let mut expected = before.clone();
+        expected.task_mut(&coding)?.ticket_key = Some("XIVY-12345".into());
+        assert_eq!(db::load(&migrated)?, expected);
+        let files = backup::list(&dir)?;
+        assert_eq!(files.len(), 1);
+        let name = files[0]["name"].as_str().unwrap();
+        assert!(name.starts_with("mintnotes-pre-upgrade-v4-"));
+        let file = dir.join(name);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&file)?.permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        assert_eq!(
+            serde_json::from_slice::<Data>(&std::fs::read(file)?)?,
+            before
+        );
+        assert!(!db::search(&migrated, "XIVY-12345")?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn ready_for_merge_rounds_updates_and_tips_are_idempotent() -> Result<()> {
+    let (_tmp, mut store) = setup();
+    let id = add(&mut store, "coding", "normal");
+    let other = add(&mut store, "coding", "normal");
+    run(
+        &mut store,
+        json!({"kind":"status","id":id,"status":"ready_for_merge"}),
+    )?;
+    let thread = json!({
+        "filePath":"SprintDialog.xhtml","fileName":"SprintDialog.xhtml","lineStart":42,
+        "reviewer":"Lukas Giger","title":"Validation","body":"Please add acceptance criteria in the future.",
+        "diffContext":"","suggestedChanges":[],"isOutdated":false,"dedupeHash":"stable-review",
+        "externalId":"https://github.com/colin515/MintNotes/pull/8#discussion_r3","date":"2026-11-03"
+    });
+    let action = json!({"kind":"review","id":id,"round":1,"pr_url":"https://github.com/colin515/MintNotes/pull/8","comments":[thread]});
+    let first = run(&mut store, action.clone())?;
+    assert_eq!(first.task(&id)?.late_comments, 1);
+    let mut again = action.clone();
+    again["round"] = json!(2);
+    let data = run(&mut store, again)?;
+    assert_eq!(data.review_comments.len(), 1);
+    assert_eq!(data.review_rounds.len(), 1);
+    assert_eq!(data.task(&id)?.status, "ready_for_merge");
+    assert_eq!(data.task(&id)?.late_comments, 1);
+    let comment = data.review_comments[0].id.clone();
+    run(
+        &mut store,
+        json!({"kind":"comment","id":id,"comment":comment,"status":"resolved"}),
+    )?;
+    assert_eq!(db::load(&store.db)?.review_comments[0].status, "resolved");
+    run(
+        &mut store,
+        json!({"kind":"comment","id":id,"comment":comment,"status":"open"}),
+    )?;
+    let tip = json!({"kind":"tip_save","tip":{"title":"Acceptance criteria","body":"Please add acceptance criteria in the future.",
+        "category":"Workflow","tip_date":"2026-11-03","source_task_id":id,"source_comment_hash":"stable-review","source_type":"pr",
+        "dedupe_hash":"stable-tip","source_key":"first-observation"}});
+    run(&mut store, tip.clone())?;
+    let repeat = run(&mut store, tip.clone())?;
+    assert_eq!(repeat.tips[0].seen_count, 1);
+    assert_eq!(
+        repeat.tips[0].source_comment_id.as_deref(),
+        Some(comment.as_str())
+    );
+    let mut next = tip;
+    next["tip"]["source_task_id"] = json!(other);
+    next["tip"]["source_comment_hash"] = Value::Null;
+    next["tip"]["source_key"] = json!("different-pr");
+    let repeat = run(&mut store, next.clone())?;
+    assert_eq!(repeat.tips.len(), 1);
+    assert_eq!(repeat.tips[0].seen_count, 2);
+    assert_eq!(run(&mut store, next)?.tips[0].seen_count, 2);
+    assert_eq!(
+        db::search(&store.db, "in:tips acceptance")?[0]["entity_type"],
+        "tip"
+    );
+    let mut updated = action;
+    updated["comments"][0]["body"] = json!("Edited acceptance criteria");
+    updated["comments"][0]["updateId"] = json!(comment);
+    updated["comments"][0]["dedupeHash"] = json!("updated-review");
+    let data = run(&mut store, updated)?;
+    assert_eq!(data.review_comments.len(), 1);
+    assert_eq!(data.review_comments[0].body, "Edited acceptance criteria");
+    let moved = run(
+        &mut store,
+        json!({"kind":"status","id":id,"status":"in_progress","note":""}),
+    )?;
+    assert!(moved.task(&id)?.status_note.is_none());
+    assert_eq!(moved.task(&id)?.late_comments, 0);
+    Ok(())
+}
+
+#[test]
+fn note_trash_retention_restores_and_purges_local_images() -> Result<()> {
+    let (tmp, mut store) = setup();
+    let task = add(&mut store, "general", "normal");
+    let added = run(
+        &mut store,
+        json!({"kind":"image_add","id":task,
+        "mime":"image/png","data_base64":"iVBORw0KGgo="}),
+    )?;
+    let image = added.local_images[0].id.clone();
+    let path = tmp.path().join("attachments").join(&image);
+    assert!(path.is_file());
+    assert!(run(
+        &mut store,
+        json!({"kind":"image_add","id":task,"mime":"image/png","data_base64":"bm90LXBuZw=="})
+    )
+    .is_err());
+    let trash = run(&mut store, json!({"kind":"note_trash","id":task}))?;
+    let note = trash.trashed_notes[0].id.clone();
+    assert!(trash.task(&task)?.description_md.is_empty());
+    assert_eq!(
+        trash.local_images[0].note_id.as_deref(),
+        Some(note.as_str())
+    );
+    assert!(path.is_file());
+    assert!(!db::search(&store.db, "in:trash note")?.is_empty());
+    let restored = run(&mut store, json!({"kind":"note_restore","id":note}))?;
+    assert!(restored.trashed_notes.is_empty());
+    assert_eq!(restored.task(&task)?.description_md, "**note**");
+    assert!(restored.local_images[0].note_id.is_none());
+    assert!(store.undo()?.local_images[0].note_id.is_some());
+    let fresh = db::load(&store.db)?;
+    let mut expired = fresh.clone();
+    workspace::purge(&mut expired, false)?;
+    assert_eq!(fresh, expired);
+    expired.trashed_notes[0].deleted_at =
+        (chrono::Utc::now() - chrono::Duration::days(31)).to_rfc3339();
+    workspace::purge(&mut expired, false)?;
+    assert!(expired.trashed_notes.is_empty() && expired.local_images.is_empty());
+    assert!(expired.task(&task)?.active());
+    store.sync_images(&fresh, &expired);
+    assert!(!path.exists());
+    Ok(())
 }

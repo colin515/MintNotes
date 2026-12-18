@@ -1,6 +1,6 @@
 export type Rule =
   | { freq: "daily" }
-  | { freq: "weekly" | "biweekly"; days: number[] }
+  | { freq: "weekly" | "biweekly"; days: number[]; anchor?: string }
   | { freq: "monthly-day"; dayOfMonth: number }
   | { freq: "monthly-weekday"; nth: number; weekday: number };
 export const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -23,6 +23,14 @@ export function computeNextDue(
 ) {
   const base = parseDate(from);
   if (!Number.isFinite(base.getTime())) throw Error("Invalid date");
+  const anchor =
+    rule.freq === "biweekly" && rule.anchor ? parseDate(rule.anchor) : base;
+  const monday = (date: Date) =>
+    Date.UTC(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate() - ((date.getDay() + 6) % 7),
+    );
   for (let i = inclusive ? 0 : 1; i <= 62; i++) {
     const date = shifted(from, i),
       d = parseDate(date),
@@ -33,7 +41,8 @@ export function computeNextDue(
       case "daily":
         return date;
       case "biweekly":
-        if (Math.floor((((base.getDay() + 6) % 7) + i) / 7) % 2 !== 0) break;
+        if (Math.round((monday(d) - monday(anchor)) / 604_800_000) % 2 !== 0)
+          break;
         if (rule.days.includes(day)) return date;
         break;
       case "weekly":

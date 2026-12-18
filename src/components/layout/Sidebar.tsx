@@ -1,47 +1,46 @@
 import {
-  PanelLeft,
-  ListChecks,
-  Code2,
-  CalendarDays,
   Archive,
+  CalendarDays,
+  Code2,
+  Lightbulb,
+  ListChecks,
+  PanelLeft,
   Settings,
-  ChevronDown,
-  ChevronRight,
-  GitFork,
-  Layers,
+  Trash2,
 } from "lucide-react";
-import { useState } from "react";
-import { active, titleCase, unique } from "../../lib/types";
+import { active, type View } from "../../lib/types";
 import { useApp } from "../../lib/context";
+import { PageIcon } from "../pages/PageIcon";
 import logo from "../../../src-tauri/icons/mintnotes.svg";
+
 export function Sidebar() {
-  const { view, repo, go, data, today, change } = useApp(),
-    [show, set] = useState(true);
+  const { view, go, data, change } = useApp();
   const slim = data.settings.sidebar_collapsed;
-  const counts = { general: 0, coding: 0, upcoming: 0, archive: 0 };
-  for (const t of data.tasks) {
-    if (active(t) && t.due_date && t.due_date > today) counts.upcoming++;
-    counts[
-      !active(t)
-        ? "archive"
-        : t.next_due && t.next_due > today
-          ? "upcoming"
-          : t.section
-    ]++;
-  }
-  const coding = data.tasks.filter((t) => active(t) && t.section === "coding");
-  const repos = unique(coding.map((t) => t.repo));
+  const counts = {
+    general: data.tasks.filter(
+      (task) => task.section === "general" && active(task),
+    ).length,
+    coding: data.tasks.filter(
+      (task) => task.section === "coding" && active(task),
+    ).length,
+    upcoming: data.tasks.filter(
+      (task) => active(task) && (task.next_due || task.due_date),
+    ).length,
+    tips: data.tips.filter((tip) => !tip.deleted_at).length,
+    archive: data.tasks.filter((task) => task.completed_at && !task.deleted_at)
+      .length,
+    trash:
+      data.tasks.filter((task) => task.deleted_at).length +
+      data.tips.filter((tip) => tip.deleted_at).length +
+      data.trashed_notes.length,
+  };
   return (
-    <aside className={slim ? "slim" : ""}>
+    <aside className={`rail ${slim ? "slim" : ""}`}>
       <div className="brand row">
-        {!slim && (
-          <>
-            <img width="27" height="27" alt="" src={logo} />
-            MintNotes
-          </>
-        )}
+        <img width="23" height="23" alt="" src={logo} />
+        <span className="nav-label">MintNotes</span>
         <button
-          className="icon end"
+          className="icon end rail-toggle"
           title={slim ? "Expand sidebar" : "Collapse sidebar"}
           onClick={() =>
             change(
@@ -53,69 +52,58 @@ export function Sidebar() {
           <PanelLeft />
         </button>
       </div>
-      <nav>
-        {!slim && <h3>Workspace</h3>}
+      <nav aria-label="Workspace">
         {(
           [
-            ["general", ListChecks],
-            ["coding", Code2],
-            ["upcoming", CalendarDays],
-            ["archive", Archive],
+            ["general", "General", ListChecks],
+            ["coding", "Coding", Code2],
+            ["upcoming", "Upcoming", CalendarDays],
+            ["tips", "Tips", Lightbulb],
+            ["archive", "Archive", Archive],
+            ["trash", "Trash", Trash2],
           ] as const
-        ).map(([v, Icon]) => (
-          <div key={v}>
-            <button
-              title={titleCase(v)}
-              className={view === v && !repo ? "active" : ""}
-              onClick={() => go(v)}
-            >
-              <Icon />
-              {!slim && (
-                <>
-                  {titleCase(v)}
-                  <small className="end">{counts[v]}</small>
-                </>
-              )}
-            </button>
-            {v === "coding" && !slim && repos.length > 0 && (
-              <div className="repos">
-                <button onClick={() => set(!show)}>
-                  {show ? <ChevronDown /> : <ChevronRight />}Repos
-                </button>
-                {show && (
-                  <>
-                    <button onClick={() => go("coding")}>
-                      <Layers />
-                      All Repos<small className="end">{counts.coding}</small>
-                    </button>
-                    {repos.map((r) => (
-                      <button
-                        title={r}
-                        className={repo === r ? "active" : ""}
-                        key={r}
-                        onClick={() => go("coding", r)}
-                      >
-                        <GitFork />
-                        <span className="clip">{r}</span>
-                        <small className="end">
-                          {coding.filter((t) => t.repo === r).length}
-                        </small>
-                      </button>
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            title={label}
+            aria-label={label}
+            aria-current={view === id ? "page" : undefined}
+            className={view === id ? "active" : ""}
+            onClick={() => go(id)}
+          >
+            <Icon />
+            <span className="nav-label">{label}</span>
+            <small className="end nav-count">{counts[id]}</small>
+          </button>
         ))}
+        {data.custom_pages.some((p) => p.enabled) && <hr />}
+        {data.custom_pages
+          .filter((p) => p.enabled)
+          .sort((a, b) => a.sort_order - b.sort_order)
+          .map((page) => {
+            const id: View = `page:${page.id}`;
+            return (
+              <button
+                key={page.id}
+                title={page.name}
+                aria-label={page.name}
+                className={view === id ? "active" : ""}
+                onClick={() => go(id)}
+              >
+                <PageIcon icon={page.icon} />
+                <span className="nav-label clip">{page.name}</span>
+              </button>
+            );
+          })}
       </nav>
       <button
-        className={"settings " + (view === "settings" ? "active" : "")}
         title="Settings"
+        aria-label="Settings"
+        className={`settings ${view === "settings" ? "active" : ""}`}
         onClick={() => go("settings")}
       >
         <Settings />
-        {!slim && "Settings"}
+        <span className="nav-label">Settings</span>
       </button>
     </aside>
   );

@@ -1,4 +1,4 @@
-import { feedback, authorLine } from "./clipboard";
+import { feedback, authorLine, timestamp } from "./clipboard";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 export type Suggestion = {
@@ -21,11 +21,31 @@ export type Thread = {
   isOutdated: boolean;
   githubStatusHint: "resolved" | "outdated" | null;
   dedupeHash: string;
+  date?: string;
+  externalId?: string;
+  externalUrl?: string;
+  sourceType?: "jira" | "pr";
+  updateId?: string;
+  requestId?: string;
 };
 const normalize = (s: string) =>
   s
     .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gi, "")
     .replace(/\r\n?/g, "\n");
+export const hashText = (value: string) =>
+  bytesToHex(sha256(new TextEncoder().encode(value)));
+export function normalizeComment(text: string) {
+  return normalize(text)
+    .normalize("NFKC")
+    .replace(/[\u200b-\u200d\u2060]/g, "")
+    .replace(/&nbsp;|&#160;|[\u00a0\u202f]/gi, " ")
+    .split("\n")
+    .filter((line, i) => i !== 0 || !timestamp.test(line.trim()))
+    .map((line) => line.trim().replace(/^(?:[-•*]|\d+[.)])\s+/, ""))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 export function hashThread(
   t: Pick<
     Thread,
@@ -35,16 +55,19 @@ export function hashThread(
     | "body"
     | "suggestedChanges"
     | "suggestionArrow"
-  >,
+  > &
+    Partial<Pick<Thread, "reviewer">>,
 ) {
   const text = t.body || t.suggestedChanges[0]?.raw || t.suggestionArrow || "";
-  const key = [
-    t.filePath.trim(),
-    t.lineStart,
-    t.lineEnd,
-    normalize(text).trim().replace(/\s+/g, " ").slice(0, 120),
-  ].join("|");
-  return bytesToHex(sha256(new TextEncoder().encode(key)));
+  return hashText(
+    [
+      t.filePath.trim(),
+      t.lineStart,
+      t.lineEnd,
+      t.reviewer?.replace(/^@/, "").toLowerCase() ?? "",
+      normalizeComment(text),
+    ].join("|"),
+  );
 }
 const role =
   /^(?:Member|Owner|Author|Collaborator|Contributor|Write a reply.*|Diff line number\s+Diff line change|(?:commented\s+)?\d+\s*\w+\s+ago)$/i;
@@ -161,6 +184,7 @@ function parseBlock(lines: string[]) {
       : null;
   return {
     body: body.trim(),
+    ...(byline?.date ? { date: byline.date } : {}),
     reviewer: reviewerName
       ? /\s/.test(reviewerName) ||
         (byline && !commented.test(plain[commentLine]))
@@ -341,6 +365,7 @@ function plainThreads(raw: string) {
   return notes.map((n) =>
     thread({
       reviewer: n.author || null,
+      date: n.date,
       body: [n.date, n.body].filter(Boolean).join("\n"),
       diffContext: "",
       suggestedChanges: [],
@@ -351,7 +376,32 @@ function plainThreads(raw: string) {
   );
 }
 
-export function parsePrComments(input: string) {
+function reviewBlocks(lines: string[], enabled: boolean) {
+  if (!enabled) return [lines];
+  let fence = false;
+  let sawAuthor = false;
+  let start = 0;
+  const blocks: string[][] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (/^(?:```|~~~)/.test(line)) {
+      fence = !fence;
+      continue;
+    }
+    if (fence || (!commented.test(line) && !authorLine(line))) continue;
+    if (sawAuthor) {
+      const boundary =
+        i > start && /^@[\w-]+$/.test(lines[i - 1].trim()) ? i - 1 : i;
+      if (boundary > start) blocks.push(lines.slice(start, boundary));
+      start = boundary;
+    }
+    sawAuthor = true;
+  }
+  blocks.push(lines.slice(start));
+  return blocks;
+}
+
+export function parsePrComments(input: string, splitReplies = false) {
   const lines = normalize(input).split("\n");
   const anchors = findAnchors(lines);
   const intro = lines.slice(0, anchors[0]?.i ?? lines.length);
@@ -360,7 +410,17 @@ export function parsePrComments(input: string) {
     intro.some((l) => handle.test(l.trim())) &&
     (intro.some((l) => role.test(l.trim())) ||
       handle.test(intro[0]?.trim() ?? ""));
+  const introBlocks = reviewBlocks(intro, splitReplies);
   const threads: Thread[] = github ? [] : plainThreads(raw);
+  if (github && splitReplies)
+    for (const block of introBlocks) {
+      const info = parseBlock(block);
+      if (
+        info.reviewer &&
+        (info.body || info.suggestionArrow || info.suggestedChanges.length)
+      )
+        threads.push(thread(info));
+    }
   const top = github ? parseBlock(intro) : null;
   const summary =
     threads.length || !raw.trim()
@@ -377,15 +437,24 @@ export function parsePrComments(input: string) {
         };
   anchors.forEach(({ i, offset, path, start, end }, j) => {
     const block = lines.slice(i + offset, anchors[j + 1]?.i ?? lines.length);
-    const info = parseBlock(block);
-    if (
-      !info.body &&
-      !info.suggestedChanges.length &&
-      !info.suggestionArrow &&
-      !info.diffContext
-    )
-      info.body = cleanBlock(block);
-    threads.push(thread(info, path, start, end));
+    for (const [index, part] of reviewBlocks(block, splitReplies).entries()) {
+      const info = parseBlock(part);
+      if (
+        !info.body &&
+        !info.suggestedChanges.length &&
+        !info.suggestionArrow &&
+        !info.diffContext
+      )
+        info.body = cleanBlock(part);
+      if (
+        index &&
+        !info.body &&
+        !info.suggestedChanges.length &&
+        !info.suggestionArrow
+      )
+        continue;
+      threads.push(thread(info, path, start, end));
+    }
   });
   return { summary, threads };
 }

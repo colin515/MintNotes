@@ -4,6 +4,9 @@ import type { Priority, Section, Status } from "./types";
 export type Attachment = { name: string; date: string; author: string };
 export type Jira = {
   key: string;
+  url: string;
+  reporter: string;
+  fix_version: string;
   priority: string;
   status: string;
   type: string;
@@ -26,6 +29,15 @@ const fields = {
   status: ["Status"],
   type: ["Typ", "Type", "Issue type", "Vorgangstyp"],
   assignee: ["Assignee", "Zugewiesene Person", "Bearbeiter"],
+  reporter: ["Reporter", "Autor", "Ersteller"],
+  fix_version: [
+    "Fix Versions",
+    "Fix Version",
+    "Fix versions",
+    "Lösungsversionen",
+    "Lösungsversion",
+  ],
+  url: ["Jira URL", "Issue URL"],
   sprint: ["Sprint"],
   labels: ["Labels", "Stichwörter", "Tags"],
   description: ["Beschreibung", "Description"],
@@ -87,8 +99,15 @@ function attachmentRows(lines: string[]) {
   return rows;
 }
 export function parseJira(input: string): Story {
+  input = clipboard(input).replace(
+    /\[([^\]\n]+)\]\((https?:\/\/[^)]+)\)/g,
+    "$1",
+  );
   const story: Story = {
     key: "",
+    url: "",
+    reporter: "",
+    fix_version: "",
     title: "",
     priority: "",
     status: "",
@@ -105,6 +124,13 @@ export function parseJira(input: string): Story {
     attachments: [],
     comments: [],
   };
+  const address = input.match(
+    /https?:\/\/[^\s<>"')]+\/browse\/[A-Z][A-Z0-9]+-\d+/i,
+  )?.[0];
+  if (address) {
+    story.url = address;
+    story.key = address.split("/").at(-1)!.toUpperCase();
+  }
   const blocks = {
     description: [] as string[],
     criteria: [] as string[],
@@ -130,6 +156,26 @@ export function parseJira(input: string): Story {
       continue;
     }
     if (empty(line)) continue;
+    if (
+      field !== "details" &&
+      !(field in blocks) &&
+      !preamble &&
+      !story[field as Exclude<Field, keyof typeof blocks | "details">] &&
+      !headings.some(
+        ({ pattern }) => pattern.test(line) && pattern.exec(line)?.[1] === "",
+      )
+    ) {
+      story[field as Exclude<Field, keyof typeof blocks | "details">] = line;
+      field = "details";
+      continue;
+    }
+    if (
+      /^(?:skip to (?:main )?content|breadcrumbs?|jira|atlassian|projects|projekte|your work|ihre arbeit|search|suchen|create|erstellen|back to board|copy link|more actions)$/i.test(
+        line,
+      )
+    )
+      continue;
+    if (line === address) continue;
     if (
       field === "children" &&
       /^(?:Vorgang|Issue|Work item|Summary|Key|Status|Priority|Priorität|Typ|Type|Assignee|Zugewiesene Person)$/i.test(
@@ -210,8 +256,8 @@ export function parseJira(input: string): Story {
     }
     if (preamble) {
       const key = line.match(issue)?.[1];
-      if (key && !story.key) {
-        story.key = key;
+      if (key) {
+        story.key ||= key;
         line = line.slice(key.length).replace(/^[\s:–-]+/, "");
         if (!line) continue;
       }
@@ -250,6 +296,8 @@ export function priorityOf(raw: string): Priority {
 export function statusOf(raw: string, section: Section): Status {
   if (/\b(done|closed|merged|erledigt|abgeschlossen)\b/i.test(raw))
     return section === "coding" ? "merged" : "done";
+  if (/ready for merge|bereit zum mergen/i.test(raw) && section === "coding")
+    return "ready_for_merge";
   if (/review/i.test(raw) && section === "coding") return "in_pr_review";
   return /\b(in progress|in arbeit|in bearbeitung|started|review)\b/i.test(raw)
     ? "in_progress"

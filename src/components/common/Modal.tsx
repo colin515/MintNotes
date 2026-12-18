@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 export function Modal({
   title,
@@ -17,7 +18,7 @@ export function Modal({
     if (!box.current?.contains(prev)) box.current?.focus();
     return () => prev?.focus();
   }, []);
-  return (
+  return createPortal(
     <div
       className="shade"
       onMouseDown={(e) => {
@@ -64,6 +65,7 @@ export function Modal({
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

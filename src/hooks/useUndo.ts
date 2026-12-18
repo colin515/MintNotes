@@ -26,10 +26,17 @@ export function useUndo(set: (d: Data) => void) {
     return schedule(async () => {
       const d = await api.change(a);
       set(d);
-      if (a.kind === "purge") depth.current = 0;
+      const permanent =
+        a.kind === "purge" ||
+        a.kind === "empty_trash" ||
+        a.kind === "page_delete" ||
+        a.kind === "image_remove" ||
+        a.kind === "note_purge" ||
+        (a.kind === "tip_state" && a.operation === "purge");
+      if (permanent) depth.current = 0;
       else if (a.kind !== "setting")
         depth.current = Math.min(depth.current + 1, 30);
-      if (message) notify(message, a.kind !== "setting" && a.kind !== "purge");
+      if (message) notify(message, a.kind !== "setting" && !permanent);
     });
   }
   function undo() {
@@ -45,10 +52,10 @@ export function useUndo(set: (d: Data) => void) {
     notify,
     change,
     undo,
-    reload: (d: Data) => {
+    reload: (d: Data, message = "Backup imported") => {
       depth.current = 0;
       set(d);
-      notify("Backup imported");
+      if (message) notify(message);
     },
   };
 }

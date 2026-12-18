@@ -19,6 +19,10 @@ pub enum Action {
         tags: Opt,
         attach: Opt,
         jira: Option<Box<crate::jira::Import>>,
+        ticket_key: Opt,
+        pr_url: Opt,
+        jira_url: Opt,
+        request_id: Opt,
     },
     Edit {
         id: String,
@@ -31,6 +35,9 @@ pub enum Action {
         due_time: Opt,
         tags: Opt,
         schedule: Option<bool>,
+        ticket_key: Opt,
+        pr_url: Opt,
+        jira_url: Opt,
     },
     Priority {
         id: String,
@@ -86,6 +93,8 @@ pub enum Action {
         reviewer: Opt,
         summary: Opt,
         comments: Vec<Incoming>,
+        pr_url: Opt,
+        jira_url: Opt,
     },
     Comment {
         id: String,
@@ -93,7 +102,50 @@ pub enum Action {
         title: Opt,
         status: Opt,
         reason: Opt,
+        body: Opt,
     },
+    Batch {
+        actions: Vec<Action>,
+    },
+    JiraUpdate {
+        id: String,
+        jira: Box<crate::jira::Import>,
+        description_md: String,
+    },
+    TipSave {
+        id: Opt,
+        tip: crate::workspace::TipInput,
+    },
+    TipState {
+        id: String,
+        operation: String,
+    },
+    ImageAdd {
+        id: String,
+        comment: Opt,
+        mime: String,
+        data_base64: String,
+    },
+    ImageRemove {
+        id: String,
+    },
+    NoteTrash {
+        id: String,
+    },
+    NoteRestore {
+        id: String,
+    },
+    NotePurge {
+        id: String,
+    },
+    PageSave {
+        id: Opt,
+        page: crate::workspace::PageInput,
+    },
+    PageDelete {
+        id: String,
+    },
+    EmptyTrash,
     Setting {
         key: String,
         value: Value,
@@ -115,6 +167,12 @@ pub struct Incoming {
     is_outdated: bool,
     github_status_hint: Opt,
     dedupe_hash: String,
+    external_id: Opt,
+    external_url: Opt,
+    date: Opt,
+    source_type: Opt,
+    update_id: Opt,
+    request_id: Opt,
 }
 fn clean(v: Opt) -> Opt {
     v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
@@ -207,13 +265,25 @@ impl Data {
                 tags,
                 attach,
                 jira,
+                ticket_key,
+                pr_url,
+                jira_url,
+                request_id,
             } => {
                 let sort_order = self.bottom(&section, &priority);
-                let id = uuid();
+                let id = request_id.unwrap_or_else(uuid);
+                let ticket_key = clean(ticket_key).or_else(|| {
+                    jira.as_ref()
+                        .and_then(|j| clean(Some(j.metadata.key.clone())))
+                });
+                let jira_url = clean(jira_url).or_else(|| {
+                    jira.as_ref()
+                        .and_then(|j| clean(Some(j.metadata.url.clone())))
+                });
                 self.tasks.push(Task {
                     id: id.clone(),
                     title: title.trim().into(),
-                    section,
+                    section: section.clone(),
                     priority,
                     description_md,
                     sort_order,
@@ -223,6 +293,18 @@ impl Data {
                     due_date,
                     due_time,
                     tags: clean(tags),
+                    ticket_key: if section == "coding" {
+                        ticket_key.map(|key| key.to_uppercase())
+                    } else {
+                        None
+                    },
+                    pr_url: if section == "coding" {
+                        clean(pr_url)
+                    } else {
+                        None
+                    },
+                    jira_url: if section == "coding" { jira_url } else { None },
+                    late_comments: 0,
                     jira_json: jira
                         .as_ref()
                         .map(|j| serde_json::to_string(&j.metadata))
@@ -265,6 +347,9 @@ impl Data {
                 due_time,
                 tags,
                 schedule,
+                ticket_key,
+                pr_url,
+                jira_url,
             } => {
                 self.live(&id)?;
                 let t = self.task_mut(&id)?;
@@ -279,6 +364,17 @@ impl Data {
                 }
                 if tags.is_some() {
                     t.tags = clean(tags);
+                }
+                if t.section == "coding" {
+                    if ticket_key.is_some() {
+                        t.ticket_key = clean(ticket_key).map(|s| s.to_uppercase());
+                    }
+                    if pr_url.is_some() {
+                        t.pr_url = clean(pr_url);
+                    }
+                    if jira_url.is_some() {
+                        t.jira_url = clean(jira_url);
+                    }
                 }
                 if schedule == Some(true) {
                     t.due_date = due_date;
@@ -413,12 +509,15 @@ impl Data {
                 }
                 let t = self.task_mut(&id)?;
                 t.status = status;
+                t.late_comments = 0;
                 t.status_note = clean(note);
                 t.status_changed_at = stamp.clone();
                 t.updated_at = stamp;
             }
             Trash { id } => {
-                self.detach(&id)?;
+                if self.task(&id)?.active() {
+                    self.detach(&id)?;
+                }
                 self.task_mut(&id)?.deleted_at = Some(stamp);
             }
             Restore { id } => {
@@ -431,6 +530,16 @@ impl Data {
                     self.task(&id)?.deleted_at.is_some(),
                     "Only trash can be removed permanently"
                 );
+                self.local_images.retain(|a| a.task_id != id);
+                self.trashed_notes.retain(|n| n.task_id != id);
+                for tip in self
+                    .tips
+                    .iter_mut()
+                    .filter(|t| t.source_task_id.as_deref() == Some(&id))
+                {
+                    tip.source_task_id = None;
+                    tip.source_comment_id = None;
+                }
                 self.tasks.retain(|t| t.id != id);
                 self.subtasks.retain(|s| s.task_id != id);
                 self.review_comments.retain(|c| c.task_id != id);
@@ -540,15 +649,26 @@ impl Data {
                 reviewer,
                 summary,
                 comments,
+                pr_url,
+                jira_url,
             } => {
                 ensure!(self.live(&id)?.section == "coding", "Coding only");
+                let task = self.task_mut(&id)?;
+                if pr_url.is_some() {
+                    task.pr_url = clean(pr_url);
+                }
+                if jira_url.is_some() {
+                    task.jira_url = clean(jira_url);
+                }
                 let mut fresh = Vec::new();
+                let mut added = 0;
                 for x in comments {
-                    if let Some(c) = self
-                        .review_comments
-                        .iter_mut()
-                        .find(|c| c.task_id == id && c.dedupe_hash == x.dedupe_hash)
-                    {
+                    if let Some(c) = self.review_comments.iter_mut().find(|c| {
+                        c.task_id == id
+                            && (c.dedupe_hash == x.dedupe_hash
+                                || x.update_id.as_deref() == Some(&c.id)
+                                || (x.external_id.is_some() && x.external_id == c.external_id))
+                    }) {
                         if x.github_status_hint.as_deref() == Some("resolved")
                             && c.status != "resolved"
                         {
@@ -559,7 +679,23 @@ impl Data {
                             c.github_status_hint = x.github_status_hint;
                         }
                         c.is_outdated |= u8::from(x.is_outdated);
-                        c.title = x.title;
+                        if x.update_id.as_deref() == Some(&c.id) {
+                            c.title = x.title;
+                            c.body = x.body;
+                            c.diff_context = x.diff_context;
+                            c.suggestion_arrow = x.suggestion_arrow;
+                            c.suggested_changes_json = serde_json::to_string(&x.suggested_changes)?;
+                            c.dedupe_hash = x.dedupe_hash;
+                        }
+                        if x.external_id.is_some() {
+                            c.external_id = x.external_id;
+                        }
+                        if x.external_url.is_some() {
+                            c.external_url = x.external_url;
+                        }
+                        if c.comment_date.is_none() {
+                            c.comment_date = x.date;
+                        }
                         c.updated_at = stamp.clone();
                     } else {
                         fresh.push(x);
@@ -589,16 +725,17 @@ impl Data {
                         key
                     };
                     for x in fresh {
-                        if self
-                            .review_comments
-                            .iter()
-                            .any(|c| c.task_id == id && c.dedupe_hash == x.dedupe_hash)
-                        {
+                        if self.review_comments.iter().any(|c| {
+                            c.task_id == id
+                                && (c.dedupe_hash == x.dedupe_hash
+                                    || (x.external_id.is_some() && x.external_id == c.external_id))
+                        }) {
                             continue;
                         }
                         let resolved = x.github_status_hint.as_deref() == Some("resolved");
+                        added += 1;
                         self.review_comments.push(crate::models::Comment {
-                            id: uuid(),
+                            id: x.request_id.unwrap_or_else(uuid),
                             round_id: round_id.clone(),
                             task_id: id.clone(),
                             file_path: x.file_path,
@@ -616,11 +753,19 @@ impl Data {
                             status: if resolved { "resolved" } else { "open" }.into(),
                             wont_fix_reason: None,
                             dedupe_hash: x.dedupe_hash,
+                            external_id: x.external_id,
+                            external_url: x.external_url,
+                            comment_date: x.date,
+                            source_type: x.source_type.unwrap_or_else(|| "pr".into()),
                             created_at: stamp.clone(),
                             resolved_at: resolved.then(|| stamp.clone()),
                             updated_at: stamp.clone(),
                         });
                     }
+                }
+                let task = self.task_mut(&id)?;
+                if matches!(task.status.as_str(), "in_pr_review" | "ready_for_merge") {
+                    task.late_comments += added;
                 }
             }
             Comment {
@@ -629,6 +774,7 @@ impl Data {
                 title,
                 status,
                 reason,
+                body,
             } => {
                 self.live(&id)?;
                 let c = self
@@ -638,6 +784,9 @@ impl Data {
                     .context("Unknown comment")?;
                 if let Some(s) = title {
                     c.title = s;
+                }
+                if let Some(body) = body {
+                    c.body = body;
                 }
                 if let Some(v) = status {
                     c.resolved_at =
@@ -651,6 +800,130 @@ impl Data {
                 }
                 c.updated_at = stamp;
             }
+            Batch { actions } => {
+                ensure!(actions.len() <= 2_000, "Too many changes");
+                for action in actions {
+                    ensure!(
+                        !matches!(
+                            action,
+                            Batch { .. }
+                                | Purge { .. }
+                                | NotePurge { .. }
+                                | EmptyTrash
+                                | Setting { .. }
+                        ),
+                        "Unsupported batch action"
+                    );
+                    self.apply(action)?;
+                }
+            }
+            JiraUpdate {
+                id,
+                jira,
+                description_md,
+            } => {
+                self.live(&id)?;
+                let t = self.task_mut(&id)?;
+                if !description_md.is_empty() {
+                    t.description_md = description_md;
+                }
+                if t.section == "coding" {
+                    if !jira.metadata.key.is_empty() {
+                        t.ticket_key = Some(jira.metadata.key.to_uppercase());
+                    }
+                    if !jira.metadata.url.is_empty() {
+                        t.jira_url = Some(jira.metadata.url.clone());
+                    }
+                }
+                let next = serde_json::to_value(jira.metadata)?;
+                let mut metadata: serde_json::Map<String, Value> = t
+                    .jira_json
+                    .as_deref()
+                    .map(serde_json::from_str)
+                    .transpose()?
+                    .unwrap_or_default();
+                for (k, v) in next.as_object().context("Invalid Jira metadata")? {
+                    if !(v.as_str() == Some("") || v.as_array().is_some_and(Vec::is_empty))
+                        || !metadata.contains_key(k)
+                    {
+                        metadata.insert(k.clone(), v.clone());
+                    }
+                }
+                t.jira_json = Some(serde_json::to_string(&metadata)?);
+                t.updated_at = stamp;
+                crate::jira::insert_steps(self, &id, jira.steps)?;
+            }
+            TipSave { id, tip } => crate::workspace::save_tip(self, id, tip)?,
+            TipState { id, operation } => crate::workspace::tip_state(self, &id, &operation)?,
+            ImageAdd {
+                id,
+                comment,
+                mime,
+                data_base64,
+            } => {
+                self.live(&id)?;
+                self.local_images.push(LocalImage {
+                    id: uuid(),
+                    task_id: id,
+                    comment_id: comment,
+                    note_id: None,
+                    mime,
+                    data_base64,
+                    created_at: stamp,
+                });
+            }
+            ImageRemove { id } => self.local_images.retain(|a| a.id != id),
+            NoteTrash { id } => {
+                self.live(&id)?;
+                let body = std::mem::take(&mut self.task_mut(&id)?.description_md);
+                let note = uuid();
+                self.trashed_notes.push(TrashedNote {
+                    id: note.clone(),
+                    task_id: id.clone(),
+                    body,
+                    deleted_at: stamp,
+                });
+                for image in self
+                    .local_images
+                    .iter_mut()
+                    .filter(|a| a.task_id == id && a.comment_id.is_none() && a.note_id.is_none())
+                {
+                    image.note_id = Some(note.clone());
+                }
+            }
+            NoteRestore { id } => {
+                let note = self
+                    .trashed_notes
+                    .iter()
+                    .find(|n| n.id == id)
+                    .context("Unknown note")?
+                    .clone();
+                self.live(&note.task_id)?;
+                let text = &mut self.task_mut(&note.task_id)?.description_md;
+                if !text.is_empty() && !note.body.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&note.body);
+                for image in self
+                    .local_images
+                    .iter_mut()
+                    .filter(|a| a.note_id.as_deref() == Some(&id))
+                {
+                    image.note_id = None;
+                }
+                self.trashed_notes.retain(|n| n.id != id);
+            }
+            NotePurge { id } => {
+                self.local_images
+                    .retain(|a| a.note_id.as_deref() != Some(&id));
+                self.trashed_notes.retain(|n| n.id != id);
+            }
+            PageSave { id, page } => crate::workspace::save_page(self, id, page)?,
+            PageDelete { id } => {
+                self.custom_page_storage.retain(|row| row.page_id != id);
+                self.custom_pages.retain(|page| page.id != id);
+            }
+            EmptyTrash => crate::workspace::purge(self, true)?,
             Setting { key, value } => {
                 ensure!(
                     matches!(
@@ -663,6 +936,13 @@ impl Data {
                             | "lead"
                             | "digest"
                             | "toasts"
+                            | "tray_on_close"
+                            | "popup_seconds"
+                            | "capture_shortcut"
+                            | "quick_actions_shortcut"
+                            | "ai_enabled"
+                            | "advanced_details"
+                            | "reminders_muted"
                     ),
                     "Unknown setting"
                 );
