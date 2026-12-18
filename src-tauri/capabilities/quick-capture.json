@@ -1,0 +1,5 @@
+{
+  "identifier": "quick-capture",
+  "windows": ["capture"],
+  "permissions": ["core:window:allow-hide"]
+}
