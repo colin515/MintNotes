@@ -12,7 +12,7 @@ use commands::Action;
 use models::*;
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Mutex};
+use std::{path::PathBuf, sync::Mutex, time::Duration};
 use tauri::State;
 
 struct Store {
@@ -222,17 +222,39 @@ fn copy_code(text: String) {
 }
 
 #[tauri::command]
-fn read_clipboard() -> Value {
-    let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
-    let html = clipboard
-        .wait_for_contents(&gtk::gdk::Atom::intern("text/html"))
-        .map(|selection| {
-            String::from_utf8_lossy(&selection.data())
-                .trim_end_matches('\0')
-                .to_owned()
-        })
-        .unwrap_or_default();
-    json!({"html": html, "text": clipboard.wait_for_text().map(|t| t.to_string()).unwrap_or_default()})
+async fn read_clipboard(app: tauri::AppHandle) -> Result<Value, String> {
+    let (send, mut receive) = tauri::async_runtime::channel(3);
+    app.run_on_main_thread(move || {
+        let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+        // The clipboard owner may offer just one format or stall on large transfers.
+        let html = send.clone();
+        clipboard.request_contents(&gtk::gdk::Atom::intern("text/html"), move |_, selection| {
+            let value = if selection.length() > 0 {
+                String::from_utf8_lossy(&selection.data())
+                    .trim_end_matches('\0')
+                    .to_owned()
+            } else {
+                String::new()
+            };
+            let _ = html.try_send(Some(("html", value)));
+        });
+        let text = send.clone();
+        clipboard.request_text(move |_, value| {
+            let _ = text.try_send(Some(("text", value.unwrap_or_default().to_owned())));
+        });
+        gtk::glib::timeout_add_local_once(Duration::from_secs(5), move || {
+            let _ = send.try_send(None);
+        });
+    })
+    .map_err(|error| error.to_string())?;
+    let mut paste = json!({"html": "", "text": ""});
+    for _ in 0..2 {
+        let Some(Some((format, value))) = receive.recv().await else {
+            break;
+        };
+        paste[format] = json!(value);
+    }
+    Ok(paste)
 }
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
