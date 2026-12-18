@@ -3,6 +3,7 @@ import { ChevronRight, Link2, Unlink, Trash2, PanelRight } from "lucide-react";
 import {
   chain,
   priorities,
+  stageLabel,
   stages,
   titleCase,
   type Task,
@@ -78,7 +79,7 @@ export function ContextMenu({
               status(task, s);
             }}
           >
-            {titleCase(s)}
+            {task.section === "coding" ? stageLabel(s) : titleCase(s)}
           </button>
         ))
       ) : (

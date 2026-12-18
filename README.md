@@ -70,7 +70,7 @@ Quit MintNotes from its tray menu before upgrading. The **Linux Mint installer**
 ## Daily workflow
 
 - In **General**, press **N**, enter a title, and press **Enter**. Open **Schedule & notes** to add a deadline, recurrence, or notes. Selecting an item opens its checklist and notes alongside the list.
-- In **Coding**, enter the XIVY number and title in the quick-add bar and press **Enter**. **List** groups tickets by Working, Review, and Ready for Merge. **Board** gives you the same stages side by side.
+- In **Coding**, enter the XIVY number and title in the quick-add bar and press **Enter**. New tickets start in **Open**. Use the **Open** filter to see tickets you haven’t started, and change the stage to **Working** when you begin. **Board** shows the same stages side by side.
 - On the GitHub PR conversation page, press **Ctrl+A**, then **Ctrl+C**. Open the Coding ticket and select **Smart Paste** or press **Ctrl+Shift+V**. Confirm the target and preview, then import. The preview groups new, previously imported, and edited comments, and lets you review reusable tips before saving.
 - Select **Resolve & Next** to resolve the highlighted comment and advance. Use **J/K** or the arrow keys to move and **Space** to resolve. The same controls work in Working, Review, and Ready for Merge. When the queue is clear, use the completion banner to return to GitHub or move the ticket to Review.
 - Smart Paste also reads English and German Jira stories, including descriptions, acceptance criteria, links, attachment metadata, subtasks, and activity. Choose which detected groups turn into subtasks. Edit detected fields or open **Original paste** to recover text the parser could not place.

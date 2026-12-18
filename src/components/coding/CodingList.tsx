@@ -3,7 +3,6 @@ import { Check, Plus } from "lucide-react";
 import { useApp } from "../../lib/context";
 import {
   active,
-  codingStage,
   commentClosed,
   order,
   pipeline,
@@ -14,6 +13,7 @@ import {
 
 const filters = [
   "All",
+  "Open",
   "Open Comments",
   "Review",
   "Ready for Merge",
@@ -53,7 +53,6 @@ export function CodingList({ board = false }: { board?: boolean }) {
   function row(t: Task) {
     const info = comments.get(t.id);
     const count = info?.open ?? 0;
-    const stage = codingStage(t.status);
     return (
       <button
         type="button"
@@ -71,12 +70,12 @@ export function CodingList({ board = false }: { board?: boolean }) {
         {taskTicket(t) && <code className="ticket-key">{taskTicket(t)}</code>}
         <span className="ticket-title">{t.title}</span>
         <span
-          className={`pill ticket-count ${count ? "needs-action" : stage === "ready_for_merge" ? "merge-ready" : ""}`}
+          className={`pill ticket-count ${count ? "needs-action" : t.status === "ready_for_merge" ? "merge-ready" : ""}`}
           title={count ? `${count} open comments` : "No open comments"}
         >
           {count ? `${count} open` : <Check />}
         </span>
-        {stage !== "in_progress" && (
+        {(t.status === "in_pr_review" || t.status === "ready_for_merge") && (
           <small className={t.late_comments > 0 ? "late-count" : "waiting"}>
             {t.late_comments > 0
               ? `+${t.late_comments} new`
@@ -89,12 +88,13 @@ export function CodingList({ board = false }: { board?: boolean }) {
     );
   }
   const visible = items.filter((t) => {
+    if (filter === "Open") return t.status === "open";
     if (filter === "Open Comments") return (comments.get(t.id)?.open ?? 0) > 0;
     if (filter === "Review") return t.status === "in_pr_review";
     if (filter === "Ready for Merge") return t.status === "ready_for_merge";
     if (filter === "Waiting >2d")
       return (
-        codingStage(t.status) !== "in_progress" &&
+        (t.status === "in_pr_review" || t.status === "ready_for_merge") &&
         Date.now() - Date.parse(t.status_changed_at) > 172_800_000
       );
     return true;
@@ -126,6 +126,7 @@ export function CodingList({ board = false }: { board?: boolean }) {
           } as const;
           if (await change(newTask, "Ticket created")) {
             open({ id });
+            setFilter((current) => (current === "All" ? current : "Open"));
             setTitle("");
             setTicket("");
           }
@@ -155,6 +156,7 @@ export function CodingList({ board = false }: { board?: boolean }) {
           <button
             key={label}
             className={filter === label ? "active" : ""}
+            aria-pressed={filter === label}
             onClick={() => setFilter(label)}
           >
             {label}
@@ -163,9 +165,7 @@ export function CodingList({ board = false }: { board?: boolean }) {
       </div>
       <div className={board ? "ticket-board" : "ticket-groups"}>
         {pipeline.map((stage) => {
-          const grouped = visible.filter(
-            (t) => codingStage(t.status) === stage,
-          );
+          const grouped = visible.filter((t) => t.status === stage);
           if (!board && !grouped.length && filter !== "All") return null;
           return (
             <section
@@ -179,8 +179,7 @@ export function CodingList({ board = false }: { board?: boolean }) {
                 const task = items.find(
                   (t) => t.id === e.dataTransfer.getData("text/plain"),
                 );
-                if (task && codingStage(task.status) !== stage)
-                  status(task, stage);
+                if (task && task.status !== stage) status(task, stage);
               }}
             >
               <h2>

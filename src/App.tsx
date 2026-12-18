@@ -10,7 +10,6 @@ import {
   type Status,
   type Hit,
   stages,
-  codingStage,
   active,
 } from "./lib/types";
 import { computeNextDue, localDate } from "./lib/recurrence";
@@ -166,7 +165,8 @@ export default function App() {
     const order = stages(t.section);
     if (
       t.section === "coding" &&
-      order.indexOf(codingStage(t.status)) > order.indexOf(codingStage(s))
+      t.status !== "in_progress" &&
+      order.indexOf(t.status) > order.indexOf(s)
     )
       modal({ type: "reason", task: t, status: s });
     else transition(t, s);

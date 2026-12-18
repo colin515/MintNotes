@@ -13,9 +13,8 @@ import { useApp } from "../../lib/context";
 import { api } from "../../lib/api";
 import {
   active,
-  codingStage,
+  coding as codingStatuses,
   commentClosed,
-  pipeline,
   stageLabel,
   taskTicket,
   type Task,
@@ -215,11 +214,11 @@ export function DetailDrawer({ t, hit }: { t: Task; hit?: Hit }) {
             <select
               aria-label="Stage"
               className="stage-select"
-              value={codingStage(t.status)}
+              value={t.status}
               disabled={!!t.depends_on_id}
               onChange={(e) => status(t, e.target.value as TaskStatus)}
             >
-              {[...pipeline, "merged" as const].map((stage) => (
+              {codingStatuses.map((stage) => (
                 <option key={stage} value={stage}>
                   {stageLabel(stage)}
                 </option>

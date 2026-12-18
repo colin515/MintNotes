@@ -7,12 +7,13 @@ export const priorities = [
   "unimportant",
 ] as const;
 export const general = ["open", "in_progress", "done"] as const;
-export const coding = [
+export const pipeline = [
+  "open",
   "in_progress",
   "in_pr_review",
   "ready_for_merge",
-  "merged",
 ] as const;
+export const coding = [...pipeline, "merged"] as const;
 export const stages = (s: Section): readonly Status[] =>
   s === "general" ? general : coding;
 export type Section = "general" | "coding";
@@ -313,16 +314,9 @@ export function chain(tasks: Task[], task: Task) {
     group.push(child);
   return group;
 }
-export const pipeline = [
-  "in_progress",
-  "in_pr_review",
-  "ready_for_merge",
-] as const;
-export const codingStage = (status: Status) =>
-  status === "open" ? "in_progress" : status;
 export const stageLabel = (status: Status) =>
   ({
-    open: "Working",
+    open: "Open",
     in_progress: "Working",
     in_pr_review: "Review",
     ready_for_merge: "Ready for Merge",

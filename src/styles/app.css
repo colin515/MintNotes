@@ -1785,9 +1785,10 @@ select {
 }
 .ticket-board {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(108px, 1fr));
   gap: 8px;
   margin-top: 12px;
+  overflow-x: auto;
 }
 .ticket-board .ticket-group {
   min-height: 250px;
@@ -1806,8 +1807,13 @@ select {
   background: var(--bg-surface);
 }
 .ticket-board .ticket-title {
+  display: -webkit-box;
   grid-row: 2;
   grid-column: 1 / -1;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .ticket-board .ticket-count {
   grid-column: 3;

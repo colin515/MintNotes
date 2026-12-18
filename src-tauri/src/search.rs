@@ -108,7 +108,7 @@ pub fn search(db: &Connection, query: &str) -> Result<Vec<Value>> {
             }
             ("status", v) if !v.is_empty() => {
                 let status = v.replace('-', "_");
-                if status == "working" { "t.section='coding' AND t.status IN ('open','in_progress')" } else {
+                if status == "working" { "t.section='coding' AND t.status='in_progress'" } else {
                     values.push(match status.as_str() { "review" => "in_pr_review".into(), "archive" => "merged".into(), _ => status });
                     "t.status=?"
                 }

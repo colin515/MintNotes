@@ -102,6 +102,40 @@ try {
   await top.getByRole("button", { name: /New Task/ }).click();
   await page.getByRole("dialog", { name: "New Coding Task" }).waitFor();
   await page.keyboard.press("Escape");
+  const ticketFilters = page.locator(
+    '.filter-chips[aria-label="Ticket filters"]',
+  );
+  const openFilter = ticketFilters.getByRole("button", {
+    name: "Open",
+    exact: true,
+  });
+  await openFilter.click();
+  const openTicket = page.getByRole("button", {
+    name: /Verify the keyboard path on Linux/,
+  });
+  await openTicket.waitFor();
+  await page
+    .getByRole("button", { name: /Allow to create a new Sprint/ })
+    .waitFor({ state: "hidden" });
+  await page
+    .getByRole("textbox", { name: "Ticket title" })
+    .fill("Check the Open filter");
+  await page.getByRole("button", { name: "Add ticket", exact: true }).click();
+  const newTicket = page.getByRole("button", {
+    name: "Check the Open filter",
+    exact: true,
+  });
+  await newTicket.waitFor();
+  const stage = page.getByRole("combobox", { name: "Stage", exact: true });
+  assert.equal(await stage.inputValue(), "open");
+  await stage.selectOption("in_progress");
+  await newTicket.waitFor({ state: "hidden" });
+  await stage.selectOption("open");
+  await newTicket.waitFor();
+  await ticketFilters.getByRole("button", { name: "All", exact: true }).click();
+  await page
+    .getByRole("button", { name: /Allow to create a new Sprint/ })
+    .click();
   const current = page.locator(".current-comment");
   await current.getByText("Tested on commit", { exact: false }).waitFor();
   await page

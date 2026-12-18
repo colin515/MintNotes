@@ -108,7 +108,7 @@ export function fixture() {
       due_date: local(3),
     }),
     coding(23, 12372, "Handle the empty task list", "in_progress"),
-    coding(24, 12402, "Verify the keyboard path on Linux", "in_progress"),
+    coding(24, 12402, "Verify the keyboard path on Linux", "open"),
     coding(25, 12281, "Normalize workspace permissions", "in_pr_review", {
       status_changed_at: ago(53),
     }),

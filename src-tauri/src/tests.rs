@@ -346,6 +346,21 @@ fn folded_search_filters_and_typos() {
             .unwrap()
             .contains("Größe")
     );
+
+    let ticket = add(&mut s, "coding", "normal");
+    assert!(!db::search(&s.db, "in:coding status:open")
+        .unwrap()
+        .is_empty());
+    assert!(db::search(&s.db, "status:working").unwrap().is_empty());
+    run(
+        &mut s,
+        json!({"kind":"status","id":ticket,"status":"in_progress"}),
+    )
+    .unwrap();
+    assert!(db::search(&s.db, "in:coding status:open")
+        .unwrap()
+        .is_empty());
+    assert!(!db::search(&s.db, "status:working").unwrap().is_empty());
 }
 
 #[test]
